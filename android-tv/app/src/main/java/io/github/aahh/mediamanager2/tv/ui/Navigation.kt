@@ -3,6 +3,7 @@ package io.github.aahh.mediamanager2.tv.ui
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.view.SoundEffectConstants
+import android.view.accessibility.CaptioningManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -59,6 +60,8 @@ import io.github.aahh.mediamanager2.tv.api.ServerClient
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsFeed
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsState
 import io.github.aahh.mediamanager2.tv.downloads.menuDownloads
+import io.github.aahh.mediamanager2.tv.settings.PlaybackPreferences
+import io.github.aahh.mediamanager2.tv.settings.SharedPreferenceStore
 import io.github.aahh.mediamanager2.tv.ui.components.DateTile
 import io.github.aahh.mediamanager2.tv.ui.components.DownloadsRing
 import io.github.aahh.mediamanager2.tv.ui.components.NavGroupLabel
@@ -139,6 +142,12 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
     val feed = remember(client) { client?.let { DownloadsFeed.forServer(it, scope) } }
     val context = LocalContext.current
     val updates = remember { UpdateChecker(OkHttpClient(), installedVersionCode(context), isDebuggable(context)) }
+    val playback = remember {
+        PlaybackPreferences(SharedPreferenceStore(context.getSharedPreferences("playback", Context.MODE_PRIVATE))) {
+            context.getSystemService(CaptioningManager::class.java).fontScale
+        }
+    }
+    val versionName = remember { installedVersionName(context) }
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Unknown) }
     var updateDismissed by rememberSaveable { mutableStateOf(false) }
 
@@ -217,6 +226,7 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
                 } else {
                     LinkCodeScreen(client = active, onSignedIn = {
                         active.signedIn()
+                        session.rememberSignIn()
                         nav.navigate(HomeRoute) { popUpTo(nav.graph.id) { inclusive = true } }
                     }, onChangeAddress = {
                         nav.navigate(AddressRoute(session.address)) { popUpTo(nav.graph.id) { inclusive = true } }
@@ -238,13 +248,31 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
             composable<SettingsRoute> {
                 signedIn(client) { active ->
                     TopLevel(SettingsRoute) {
-                        SettingsScreen(AuthApi(active), onOpenAppDetails = { go(AppDetailsRoute) }, onLoggedOut = {
+                        SettingsScreen(AuthApi(active), playback, versionName, session.log, onOpenAppDetails = { go(AppDetailsRoute) }, onLoggedOut = {
                             nav.navigate(AddressRoute(session.address)) { popUpTo(nav.graph.id) { inclusive = true } }
                         })
                     }
                 }
             }
-            composable<AppDetailsRoute> { AppDetailsScreen(onBack = { nav.popBackStack() }) }
+            composable<AppDetailsRoute> {
+                signedIn(client) {
+                    TopLevel(AppDetailsRoute) {
+                        AppDetailsScreen(
+                            versionName = versionName,
+                            versionCode = installedVersionCode(context),
+                            serverAddress = session.address.orEmpty(),
+                            signedInAt = session.signedInAt,
+                            update = updateState,
+                            onCheckForUpdates = {
+                                updates.checkNow().also {
+                                    updateState = it
+                                    updateDismissed = false
+                                }
+                            },
+                        )
+                    }
+                }
+            }
             composable<FilmRoute> { entry ->
                 signedIn(client) { FilmScreen(entry.toRoute<FilmRoute>().movieId, LibraryApi(it), feed, onNavigate = ::go) }
             }
@@ -281,6 +309,9 @@ private fun NavHostController.navigateTo(route: Route) {
 
 private fun installedVersionCode(context: Context): Int =
     context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toInt()
+
+private fun installedVersionName(context: Context): String =
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
 
 private fun isDebuggable(context: Context): Boolean = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
@@ -372,7 +403,7 @@ private fun Shell(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NavItem("Library", { Icon(TvIcons.Library, null, tint = it) }, selected = false, expanded = expanded, onClick = {})
                     NavItem("Downloads", { DownloadsRing(downloads, it) }, selected = false, expanded = expanded, onClick = {})
-                    NavItem("Settings", { Icon(TvIcons.Settings, null, tint = it) }, current is SettingsRoute, expanded, onClick = { onNavigate(SettingsRoute) })
+                    NavItem("Settings", { Icon(TvIcons.Settings, null, tint = it) }, current is SettingsRoute || current is AppDetailsRoute, expanded, onClick = { onNavigate(SettingsRoute) })
                 }
             }
         },
