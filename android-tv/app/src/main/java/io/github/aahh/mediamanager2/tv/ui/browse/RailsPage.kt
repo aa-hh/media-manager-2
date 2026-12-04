@@ -222,6 +222,8 @@ internal fun RailCard(
     downloadingPercent: Int? = null,
     // How open the card's row is, 0 to 1; only a corner tag uses it, so closed rows show none.
     open: () -> Float = { 1f },
+    // False shows the poster without its fade-in.
+    fadeIn: Boolean = true,
 ) {
     when (item) {
         is RailItem.Title -> {
@@ -242,7 +244,7 @@ internal fun RailCard(
                 watchProgress = item.progress,
                 downloadingPercent = downloadingPercent,
                 caption = caption,
-            ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize()) }
+            ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn) }
         }
         is RailItem.Found -> PosterTile(
             title = item.result.title,
@@ -252,7 +254,7 @@ internal fun RailCard(
             width = width,
             caption = caption,
         ) {
-            ServerImage(item.result.posterUrl, Modifier.fillMaxSize())
+            ServerImage(item.result.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn)
             val mark = item.mark
             if (mark != null) {
                 val place = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
@@ -269,7 +271,7 @@ internal fun RailCard(
                 modifier = modifier,
                 width = width,
                 caption = false,
-            ) { ServerImage(library.playlistCollage(item.playlist.id).encodedPath, Modifier.fillMaxSize()) }
+            ) { ServerImage(library.playlistCollage(item.playlist.id).encodedPath, Modifier.fillMaxSize(), fadeIn = fadeIn) }
         }
         // No action target and no library, so holding OK opens nothing: the page that writes these cards edits nothing.
         is RailItem.Tagged -> PosterTile(
@@ -280,7 +282,7 @@ internal fun RailCard(
             width = width,
             caption = false,
         ) {
-            ServerImage(item.posterPath, Modifier.fillMaxSize())
+            ServerImage(item.posterPath, Modifier.fillMaxSize(), fadeIn = fadeIn)
             item.tag?.let { CornerTag(it, Modifier.align(Alignment.TopStart).padding(4.dp).graphicsLayer { alpha = open() }) }
         }
     }

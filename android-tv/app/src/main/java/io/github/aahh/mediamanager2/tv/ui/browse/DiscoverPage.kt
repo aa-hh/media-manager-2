@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -196,6 +197,9 @@ private fun DiscoverPicture(focusedKey: String, path: String?, rested: Boolean, 
                 ServerImage(
                     picture.path,
                     Modifier.fillMaxSize().graphicsLayer {
+                        // One picture is one draw, so taking the alpha on that draw gives the same pixels as fading it
+                        // through a full-screen offscreen buffer, which the GPU paid on every frame while dimmed or fading.
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
                         if (arriving) {
                             alpha = inAlpha.value
                             scaleX = inScale.value
