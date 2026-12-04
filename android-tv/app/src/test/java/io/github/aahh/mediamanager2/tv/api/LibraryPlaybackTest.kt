@@ -86,6 +86,40 @@ class LibraryPlaybackTest {
         assertEquals(121361, show.links!!.tvdbId)
     }
 
+    // Discover's top reads these fields from four routes the live server already has; renaming one of these fields in
+    // Library.kt, or pointing a call at another path, turns this red.
+    @Test
+    fun discoverDetailsReadTheServersFields() = runTest {
+        reply("""{"id":null,"title":"Ember & Ash","year":2026,"status":"inCinemas","runtime":124,"overview":"x","logoUrl":null,
+            "ratings":{"imdb":{"value":8.1,"votes":1200},"tmdb":{"value":7.9,"votes":300},"metacritic":null,
+            "rottenTomatoes":{"value":94,"votes":0},"trakt":null},
+            "releaseDates":{"inCinemas":"2026-11-20T00:00:00Z","digital":"2027-01-14T00:00:00Z","physical":null},
+            "collection":"Ember","collectionTmdbId":555}""")
+        reply("""{"id":null,"title":"Paper Moons","status":"ended","ended":true,"firstAired":"2024-03-01","network":"BBC",
+            "ratingsBySite":{"imdb":{"value":7.6,"votes":900},"rottenTomatoes":null,"rottenTomatoesAudience":{"value":80,"votes":10},
+            "metacritic":{"value":71,"votes":20}},"seasons":[{"seasonNumber":0,"monitored":false},{"seasonNumber":1},{"seasonNumber":2}],
+            "links":{"imdbId":"tt1","tvdbId":42,"tmdbId":99}}""")
+        reply("""{"seasons":[{"seasonNumber":1,"aired":8,"episodeCount":8},{"seasonNumber":2,"aired":3}],"nextAirDate":"2026-12-10"}""")
+        reply("""{"collection":{"films":3,"allReleased":false,"name":"Ember"}}""")
+        val film = (library.previewFilm(77) as ApiResult.Ok).value
+        val show = (library.previewShowByTmdb(99) as ApiResult.Ok).value
+        val airing = (library.airing(99) as ApiResult.Ok).value
+        val collection = (library.collectionSize(555) as ApiResult.Ok).value
+        assertEquals("/api/library/preview/radarr/77", server.takeRequest().path)
+        assertEquals("/api/library/preview/sonarr/tmdb/99", server.takeRequest().path)
+        assertEquals("/api/library/tmdb/tv/99/airing", server.takeRequest().path)
+        assertEquals("/api/library/tmdb/collection/555", server.takeRequest().path)
+        assertEquals(94.0, film.ratings!!.rottenTomatoes!!.value, 0.0)
+        assertEquals("2027-01-14T00:00:00Z", film.releaseDates!!.digital)
+        assertEquals(124, film.runtime)
+        assertTrue(show.ended)
+        assertEquals(7.6, show.ratingsBySite!!.imdb!!.value, 0.0)
+        assertEquals(listOf(0, 1, 2), show.seasons.map { it.seasonNumber })
+        assertEquals("2026-12-10", airing.nextAirDate)
+        assertEquals(3, airing.seasons!![1].aired)
+        assertEquals(3, collection.collection!!.films)
+    }
+
     // A list's page reads its items, and a bad id never reaches the server; dropping the check turns this red.
     @Test
     fun aPlexListReadsItsItems() = runTest {

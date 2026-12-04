@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -79,6 +80,11 @@ import kotlinx.coroutines.launch
  *
  * Library cards open the hold-OK action list; [onChanged] runs after one of its actions, so the page reads again, and
  * focus stays where it was.
+ *
+ * [top] replaces the picture and words for a page whose top needs what Home's cannot draw: a full-screen picture, a
+ * status line or rating logos. [inPlaceOfRows] stands where the rows are while it is set, and the arrow keys stop
+ * driving the rows so they reach it instead. [focusState] holds the focus from outside the page, so it survives a visit
+ * to a title page, which `remember` does not.
  */
 @Composable
 fun HomeRowsPage(
@@ -89,8 +95,12 @@ fun HomeRowsPage(
     heroFor: suspend (RailItem) -> Hero,
     heroes: SnapshotStateMap<String, Hero>,
     modifier: Modifier = Modifier,
+    top: (@Composable BoxScope.(RailItem) -> Unit)? = null,
+    inPlaceOfRows: (@Composable BoxScope.() -> Unit)? = null,
+    focusState: MutableState<HomeFocus>? = null,
 ) {
-    var focus by remember { mutableStateOf(HomeFocus()) }
+    val ownFocus = remember { mutableStateOf(HomeFocus()) }
+    var focus by (focusState ?: ownFocus)
     var restedKey by remember { mutableStateOf<String?>(null) }
     val requester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
@@ -124,7 +134,7 @@ fun HomeRowsPage(
         }
         for (near in picturesNear(currentRails, focus)) prefetchPicture(near.key)
     }
-    LaunchedEffect(focus) { runCatching { requester.requestFocus() } }
+    LaunchedEffect(focus, inPlaceOfRows == null) { if (inPlaceOfRows == null) runCatching { requester.requestFocus() } }
     // A reload after an action takes focus back only if the page had it, so an open side menu keeps focus.
     LaunchedEffect(rails) { if (pageHasFocus) runCatching { requester.requestFocus() } }
 
@@ -153,6 +163,7 @@ fun HomeRowsPage(
 
     Box(
         modifier.fillMaxSize().background(Tokens.background).onFocusChanged { pageHasFocus = it.hasFocus }.onPreviewKeyEvent { event ->
+            if (inPlaceOfRows != null) return@onPreviewKeyEvent false
             val move = when (event.key) {
                 Key.DirectionLeft -> Move.Left
                 Key.DirectionRight -> Move.Right
@@ -171,13 +182,21 @@ fun HomeRowsPage(
             true
         },
     ) {
-        HeroPicture(item.key, if (restedKey == item.key) heroes[item.key] else null, landed, Modifier.align(Alignment.TopEnd))
-        Words(heroes[item.key] ?: heroOf(item), item.key, landed)
-        // The rows, clipped at x 104 where the side menu would end and at [EDGE] above the open row's title.
-        Box(Modifier.fillMaxSize().padding(start = 104.dp, top = (206f - EDGE).dp).clipToBounds()) {
-            for (row in (open - 1).coerceAtLeast(0)..(open + 2).coerceAtMost(rails.lastIndex)) {
-                val rail = rails[row]
-                key(rail.key) { HomeRow(rail, row, open, focus.cardIn(rail), requester, library, onOpen, onChanged) }
+        if (top != null) {
+            top(item)
+        } else {
+            HeroPicture(item.key, if (restedKey == item.key) heroes[item.key] else null, landed, Modifier.align(Alignment.TopEnd))
+            Words(heroes[item.key] ?: heroOf(item), item.key, landed)
+        }
+        if (inPlaceOfRows != null) {
+            inPlaceOfRows()
+        } else {
+            // The rows, clipped at x 104 where the side menu would end and at [EDGE] above the open row's title.
+            Box(Modifier.fillMaxSize().padding(start = 104.dp, top = (206f - EDGE).dp).clipToBounds()) {
+                for (row in (open - 1).coerceAtLeast(0)..(open + 2).coerceAtMost(rails.lastIndex)) {
+                    val rail = rails[row]
+                    key(rail.key) { HomeRow(rail, row, open, focus.cardIn(rail), requester, library, onOpen, onChanged) }
+                }
             }
         }
     }
