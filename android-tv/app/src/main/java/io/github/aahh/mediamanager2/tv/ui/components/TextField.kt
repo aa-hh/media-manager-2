@@ -23,10 +23,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -37,7 +44,8 @@ import io.github.aahh.mediamanager2.tv.ui.Tokens
  * The outlined text field (server address, search, the Plex list name): the [label] 6 above a 48-high box (radius 12, 16
  * in), then optional [supporting] text 6 under it. At rest the box has a 1.5dp `input` edge; focus makes it a 3dp white
  * edge and brings the label to `foreground`. [isError] turns the supporting line `destructive`. Typing goes to the
- * system keyboard; focus does not grow the field, so the keyboard and the page stay put.
+ * system keyboard; focus does not grow the field, so the keyboard and the page stay put. Up and Down from any remote move
+ * focus off the field; Left and Right move the text cursor.
  */
 @Composable
 fun TvTextField(
@@ -53,6 +61,7 @@ fun TvTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     focusRequester: FocusRequester? = null,
 ) {
+    val focusManager = LocalFocusManager.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val progress by animateFocus(focused)
@@ -64,7 +73,21 @@ fun TvTextField(
             onValueChange = onValueChange,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .onPreviewKeyEvent {
+                    when {
+                        it.type != KeyEventType.KeyDown -> false
+                        it.key == Key.DirectionDown -> {
+                            focusManager.moveFocus(FocusDirection.Down)
+                            true
+                        }
+                        it.key == Key.DirectionUp -> {
+                            focusManager.moveFocus(FocusDirection.Up)
+                            true
+                        }
+                        else -> false
+                    }
+                },
             enabled = enabled,
             singleLine = true,
             textStyle = TvText.fieldInput.copy(color = Tokens.foreground),
