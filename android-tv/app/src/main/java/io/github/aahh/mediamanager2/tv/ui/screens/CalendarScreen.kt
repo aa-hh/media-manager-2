@@ -43,12 +43,14 @@ import io.github.aahh.mediamanager2.tv.ui.browse.HomeRowsPage
 import io.github.aahh.mediamanager2.tv.ui.browse.Rail
 import io.github.aahh.mediamanager2.tv.ui.browse.RailItem
 import io.github.aahh.mediamanager2.tv.ui.browse.calendarDayLine
+import io.github.aahh.mediamanager2.tv.ui.browse.calendarLaterDates
 import io.github.aahh.mediamanager2.tv.ui.browse.calendarNote
 import io.github.aahh.mediamanager2.tv.ui.browse.calendarOpeningFocus
 import io.github.aahh.mediamanager2.tv.ui.browse.calendarPastDates
 import io.github.aahh.mediamanager2.tv.ui.browse.calendarRails
+import io.github.aahh.mediamanager2.tv.ui.browse.calendarResult
 import io.github.aahh.mediamanager2.tv.ui.browse.calendarRows
-import io.github.aahh.mediamanager2.tv.ui.browse.calendarWindow
+import io.github.aahh.mediamanager2.tv.ui.browse.calendarWindows
 import io.github.aahh.mediamanager2.tv.ui.browse.downloadKey
 import io.github.aahh.mediamanager2.tv.ui.browse.heroOf
 import io.github.aahh.mediamanager2.tv.ui.browse.openRoute
@@ -77,8 +79,8 @@ private fun downloadPercents(state: DownloadsState?): Map<String, Int?> =
     (state as? DownloadsState.Ready)?.snapshot?.let { s -> subjectProgress(s, buildRows(s)).mapValues { it.value.percent } }.orEmpty()
 
 /**
- * The Calendar: Home's rows page with one row per day that has something, from today to 20 days ahead, under This past
- * week. The open row's title is a line of day names; each card has one corner tag and nothing under it; the words at the
+ * The Calendar: Home's rows page with one row per day that has something from today to 13 days ahead, then one row,
+ * Later, for days 14 to 45, under This past week. The open row's title is a line of day names; each card has one corner tag and nothing under it; the words at the
  * top follow the focused card. OK opens the show's or film's page, and nothing here edits. While nothing is shown it is
  * still blocks; a failed read says so with Try again, an offline one tries again every 30 seconds, and with nothing in
  * range it offers Discover. FINAL frames: T08 · Calendar 175:54336 (screens 175:54341, 175:54397, 175:54444, 175:54498,
@@ -112,10 +114,12 @@ fun CalendarScreen(library: LibraryApi, downloads: DownloadsFeed?, onNavigate: (
 
     LaunchedEffect(reads, today) {
         reading = true
-        val (start, end) = calendarWindow(today, zone)
+        val (near, far) = calendarWindows(today, zone)
         coroutineScope {
             val early = if (posters == null) async { library.titles() } else null
-            val result = library.calendar(start, end)
+            val first = async { library.calendar(near.first, near.second) }
+            val second = async { library.calendar(far.first, far.second) }
+            val result = calendarResult(first.await(), second.await())
             reading = false
             when (result) {
                 is ApiResult.Ok -> {
@@ -255,7 +259,7 @@ fun CalendarScreen(library: LibraryApi, downloads: DownloadsFeed?, onNavigate: (
         shown == null || rows == null || rails == null -> LoadingBlocks()
         rows.isEmpty() -> EmptyRails(
             "Nothing coming up",
-            "Nothing you follow airs or comes out in the next three weeks, and nothing arrived this past week.",
+            "Nothing you follow airs or comes out in the next 45 days, and nothing arrived this past week.",
             action = "Go to Discover",
             onAction = { onNavigate(DiscoverRoute) },
         )
@@ -280,7 +284,7 @@ fun CalendarScreen(library: LibraryApi, downloads: DownloadsFeed?, onNavigate: (
 
 /**
  * A row's title. Closed, its name as Home draws it. Open, a day row shows the line of day names 20 apart (the open day
- * large, days with nothing at 45%) and This past week shows its dates 12 after its name; either ends with [note], 20
+ * large, days with nothing at 45%) and This past week and Later show their dates 12 after their name; either ends with [note], 20
  * after the last text, when a service did not answer.
  */
 @Composable
@@ -307,8 +311,8 @@ private fun CalendarRowTitle(rail: Rail, open: Boolean, modifier: Modifier, rows
                 )
             }
         } else {
-            Text("This past week", Modifier.alignByBaseline(), style = TvText.rowTitle, color = Tokens.foreground, maxLines = 1)
-            Text(calendarPastDates(today), Modifier.alignByBaseline().padding(start = 12.dp), style = TvText.outlineLabel, color = Tokens.mutedForeground, maxLines = 1)
+            Text(rail.label, Modifier.alignByBaseline(), style = TvText.rowTitle, color = Tokens.foreground, maxLines = 1)
+            Text(if (row.key == "later") calendarLaterDates(today) else calendarPastDates(today), Modifier.alignByBaseline().padding(start = 12.dp), style = TvText.outlineLabel, color = Tokens.mutedForeground, maxLines = 1)
         }
         if (note != null) {
             Text(note, Modifier.alignByBaseline().padding(start = 20.dp), style = TvText.outlineLabel, color = Tokens.mutedForeground, maxLines = 1)
