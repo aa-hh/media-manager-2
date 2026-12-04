@@ -51,7 +51,7 @@ import { createPlexPlayback } from './services/plexPlayback.js';
 import { createTmdb } from './services/tmdb.js';
 import { createTrakt } from './services/trakt.js';
 import { createFanart } from './services/fanart.js';
-import { createBackdrops } from './backdrops.js';
+import { createBackdrops, createSeasonHeroes } from './backdrops.js';
 import { createRtorrent } from './services/rtorrent.js';
 import { createTrackerAccounts } from './services/trackerAccounts.js';
 import { createTorrentPoller, LIVE_POLL_INTERVAL_MS } from './torrents.js';
@@ -214,7 +214,8 @@ if (database !== undefined) {
     forget: search.forget,
   });
   const tmdbTitles = createTmdbTitles({ database, tmdb, store: titleStore });
-  const library = createLibrary(arr, (title) => listSecondVersionRows(openedDatabase, title), titleStore, mdblist, tmdbTitles.tvdbIdOf, createBackdrops({ database, store: titleStore, tmdbTitles, trakt, fanart: createFanart(database) }), (title) => listTrackedHitAndRun(openedDatabase, title), tmdbTitles.chips, watchStatus, (subjects) => recordOwnerSearch(openedDatabase, subjects, Date.now()));
+  const fanart = createFanart(database);
+  const library = createLibrary(arr, (title) => listSecondVersionRows(openedDatabase, title), titleStore, mdblist, tmdbTitles.tvdbIdOf, createBackdrops({ database, store: titleStore, tmdbTitles, trakt, fanart }), (title) => listTrackedHitAndRun(openedDatabase, title), tmdbTitles.chips, watchStatus, (subjects) => recordOwnerSearch(openedDatabase, subjects, Date.now()), createSeasonHeroes({ store: titleStore, fanart }), tmdbTitles.backdropPaths);
   const add = createAdd(arr, titleStore, openedDatabase);
   const discover = createDiscover({ tmdb, trakt, store: titleStore, database });
   runner.register('discover-refresh', 10 * 60_000, discover.refresh);
@@ -263,7 +264,7 @@ if (database !== undefined) {
       blocklist,
       downloadOrder,
     }),
-    images: createImageRoutes(titles, tmdbImages, plex.playlistCollage),
+    images: createImageRoutes(titles, tmdbImages, plex.playlistCollage, plex.titleLogo),
     cache: createCacheRoutes(database, imageDirectory, titles.reconcile),
     webhooks: {
       secret: () => readSetting(openedDatabase, 'credentials', 'webhook.secret'),

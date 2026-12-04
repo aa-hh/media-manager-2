@@ -54,7 +54,7 @@ details at hand. The wizard shows this same list on its first screen.
 | Radarr address and API key | In Radarr: Settings > General |
 | rTorrent's password | Your seedbox or rTorrent setup. Its XML-RPC interface must be reachable over HTTP(S), as most seedboxes provide it. If Sonarr already uses it as a download client, the wizard reads the address and username from there. |
 | A Plex account and your Plex Media Server's address | Plex signs you in, and the wizard reuses that sign-in for the server token. For Jellyfin you need an administrator login and an API key from Dashboard > API Keys. |
-| Optional | Accounts at your private trackers, API keys for TMDB, MDBList or Trakt (posters and ratings), and a folder or S3-compatible bucket for backups. The wizard lets you skip each one. |
+| Optional | Accounts at your private trackers, API keys for TMDB, MDBList, Trakt or fanart.tv (posters and ratings), and a folder or S3-compatible bucket for backups. The wizard lets you skip each one. |
 
 ### 2. Install and start
 
@@ -132,7 +132,7 @@ it when you reach it. Settings has all three later.
 
 Trackers is where you add each private tracker and its hit and run rule, so the
 app can tell you whether a torrent can go before you delete it. Posters and
-ratings takes keys for TMDB, MDBList and Trakt. Backup copies the database to a
+ratings takes keys for TMDB, MDBList, Trakt and fanart.tv. Backup copies the database to a
 folder or an S3-compatible bucket every hour, and the first copy runs
 within five minutes. The database holds every saved credential, so backups are
 always encrypted. The app makes the restore key and shows it once, with Copy

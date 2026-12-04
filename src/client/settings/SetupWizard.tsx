@@ -273,7 +273,7 @@ export function SetupWizard({ status: initial, headingRef, signOutLabel, signOut
               <OptionRow
                 control={<Checkbox checked={wanted.metadata} onCheckedChange={(on) => setWanted((current) => ({ ...current, metadata: on }))} />}
                 title="Posters and ratings"
-                description="Posters, title details and ratings from TMDB, MDBList and Trakt."
+                description="Posters, title details and ratings from TMDB, MDBList, Trakt and fanart.tv."
                 bordered
               />
               <OptionRow
@@ -662,7 +662,7 @@ export function SetupWizard({ status: initial, headingRef, signOutLabel, signOut
                   host=""
                   icon={<Star />}
                   title="Posters and ratings"
-                  subline={connected.length > 0 ? list(connected.map((info) => info.label)) : 'TMDB, MDBList and Trakt'}
+                  subline={connected.length > 0 ? list(connected.map((info) => info.label)) : 'TMDB, MDBList, Trakt and fanart.tv'}
                   pill={metadataPill}
                   selected={step === 'metadata'}
                   onClick={() => setStep('metadata')}

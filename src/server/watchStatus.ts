@@ -276,6 +276,14 @@ export const createWatchStatus = ({ plex, enabled, now, events, webhookUrl, slee
     return 'ok';
   };
 
+  // A file holding several episodes is matched by season and number first; a renamed file falls back to the numbers alone.
+  const episodeItem = (found: Snapshot, showKey: string, episode: Episode): Item | undefined => {
+    const shared = episode.file?.path == null ? undefined : found.episodesByFile.get(episode.file.path);
+    return shared?.find((entry) => entry.parentIndex === episode.seasonNumber && entry.index === episode.episodeNumber)
+      ?? shared?.[0]
+      ?? found.episodesByNumber.get(episodeNumberKey(showKey, episode.seasonNumber, episode.episodeNumber));
+  };
+
   return {
     /**
      * Plex's webhook, from any device. For an event in WATCH_EVENTS the listing is read again, then open pages hear the
@@ -308,6 +316,17 @@ export const createWatchStatus = ({ plex, enabled, now, events, webhookUrl, slee
     /** Marks the matched Plex movie or show, every episode of a show, played or unplayed. */
     markWatched(title: { service: 'sonarr'; record: Series } | { service: 'radarr'; record: Movie }, watched: boolean) {
       return act(title, async (_found, _item, ratingKey) => {
+        await plex.markWatched(ratingKey, watched);
+        return true;
+      });
+    },
+
+    /** Marks the one matched Plex episode played or unplayed. Not found when Plex holds no item for it. */
+    markEpisodeWatched(show: Series, episode: Episode, watched: boolean) {
+      return act({ service: 'sonarr', record: show }, async (found, _item, showKey) => {
+        const item = episodeItem(found, showKey, episode);
+        const ratingKey = item === undefined ? null : key(item.ratingKey);
+        if (ratingKey === null) return false;
         await plex.markWatched(ratingKey, watched);
         return true;
       });
@@ -446,10 +465,7 @@ export const createWatchStatus = ({ plex, enabled, now, events, webhookUrl, slee
         viewedLeafCount: num(show.viewedLeafCount) ?? 0,
         nextEpisode: nextSeason === null || nextEpisode === null ? null : { seasonNumber: nextSeason, episodeNumber: nextEpisode },
         episodes: Object.fromEntries(episodes.flatMap((episode) => {
-          const shared = episode.file?.path == null ? undefined : found.episodesByFile.get(episode.file.path);
-          const item = shared?.find((entry) => entry.parentIndex === episode.seasonNumber && entry.index === episode.episodeNumber)
-            ?? shared?.[0]
-            ?? found.episodesByNumber.get(episodeNumberKey(showKey, episode.seasonNumber, episode.episodeNumber));
+          const item = episodeItem(found, showKey, episode);
           const value = item === undefined ? null : playable(item);
           return value === null ? [] : [[String(episode.id), value]];
         })),
