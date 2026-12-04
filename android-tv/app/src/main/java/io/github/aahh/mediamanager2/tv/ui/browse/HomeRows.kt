@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -191,8 +193,24 @@ fun HomeRowsPage(
         if (inPlaceOfRows != null) {
             inPlaceOfRows()
         } else {
-            // The rows, clipped at x 104 where the side menu would end and at [EDGE] above the open row's title.
-            Box(Modifier.fillMaxSize().padding(start = 104.dp, top = (206f - EDGE).dp).clipToBounds()) {
+            // The rows, clipped at x 104 where the side menu would end and at [EDGE] above the open row's title. While
+            // rows move (220 ms after Up or Down), whatever passes through the top EDGE dp fades out towards the top. At
+            // rest nothing is there (the row above is at alpha 0), so the layer and the fade are off. One layer for the
+            // whole area replaced a layer per card that was painted again every frame: 13 to 23 card layers a frame on
+            // Down, and Home Down went from 21 to 53 frames over 33 ms per run to 9 to 18.
+            val settle = animateFloatAsState(open.toFloat(), tween(220, easing = EaseOut), label = "rows settle")
+            val moving = remember(open) { derivedStateOf { settle.value != open.toFloat() } }
+            Box(
+                Modifier.fillMaxSize().padding(start = 104.dp, top = (206f - EDGE).dp).clipToBounds()
+                    .graphicsLayer { compositingStrategy = if (moving.value) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+                    .drawWithContent {
+                        drawContent()
+                        if (moving.value) {
+                            val h = EDGE.dp.toPx()
+                            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = h), size = Size(size.width, h), blendMode = BlendMode.DstIn)
+                        }
+                    },
+            ) {
                 for (row in (open - 1).coerceAtLeast(0)..(open + 2).coerceAtMost(rails.lastIndex)) {
                     val rail = rails[row]
                     key(rail.key) { HomeRow(rail, row, open, focus.cardIn(rail), requester, library, onOpen, onChanged) }
@@ -204,7 +222,7 @@ fun HomeRowsPage(
 
 /**
  * One row. Open: 112 × 168 cards 124 apart, 48 under the row's top; closed: 90 × 135 (scaled from each card's top left)
- * 100 apart, 36 under, at 55%. Rows above the open one fade out, and fade further through the soft top edge. Everything
+ * 100 apart, 36 under, at 55%. Rows above the open one fade out, and fade further through the soft top edge while rows move. Everything
  * moves over 220 ms.
  */
 @Composable
@@ -234,12 +252,14 @@ private fun HomeRow(
         maxLines = 1,
         modifier = Modifier
             .offset { IntOffset(16.dp.roundToPx(), (top.value + EDGE).dp.roundToPx()) }
-            .edgeFaded(y = { top.value + EDGE }, alpha = { fade.value * (0.5f + 0.5f * openness.value) }),
+            .rowPlaced(alpha = { fade.value * (0.5f + 0.5f * openness.value) }),
     )
     // Only the cards near the screen are composed, so an Up or Down press builds a few cards, not whole rows.
+    // No condition inside the loop: an `if … continue` there gives every pass its own group, so `key` can no longer move a
+    // card when the window's first card changes, and every Left or Right press rebuilt the whole row (45 ms frames).
     for (index in cardWindow(card, count)) {
         val item = rail.items[index]
-        key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged) }
+        key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, outOfSight = row - open !in 0..1) }
     }
 }
 
@@ -258,18 +278,21 @@ private fun HomeCard(
     library: LibraryApi,
     onOpen: (RailItem) -> Unit,
     onChanged: () -> Unit,
+    outOfSight: Boolean,
 ) {
     // Positions go through a placement offset, so the hold-OK list is anchored where the card really is.
     val placed = Modifier
         .offset { cardOffset(index, openness, slideOpen, slideClosed, top).let { (x, y) -> IntOffset(x.dp.roundToPx(), y.dp.roundToPx()) } }
-        .edgeFaded(
-            y = { cardOffset(index, openness, slideOpen, slideClosed, top).second },
+        .rowPlaced(
             scale = { CLOSED_SCALE + (1f - CLOSED_SCALE) * openness.value },
             alpha = { fade.value * (0.55f + 0.45f * openness.value) },
         )
         // Only the open row's remembered card can take focus, so focus coming from the side menu lands on it.
         .then(if (focusable) Modifier.focusRequester(requester) else Modifier.focusProperties { canFocus = false })
-    RailCard(item, library, onOpen = { onOpen(item) }, onChanged = onChanged, modifier = placed, width = 112.dp, caption = false)
+    // A card built out of sight shows its poster without the 200 ms fade-in nobody would see: each fade frame painted
+    // the card's layer again, 4 to 6 cards a frame after a Down.
+    val fadeIn = remember { !outOfSight }
+    RailCard(item, library, onOpen = { onOpen(item) }, onChanged = onChanged, modifier = placed, width = 112.dp, caption = false, fadeIn = fadeIn)
 }
 
 private const val CLOSED_SCALE = 90f / 112f
@@ -278,27 +301,16 @@ private const val CLOSED_SCALE = 90f / 112f
 private const val EDGE = 36f
 
 /**
- * A row's title or card, drawn at [scale] from its top left and at [alpha]. The part of it inside the rows' top [EDGE] dp
- * fades out towards the top, from [y], its top in the rows' area; only then is it drawn through its own layer, so a
- * resting row costs nothing extra.
+ * A row's title or card, drawn at [scale] from its top left and at [alpha]. The rows' area fades the top [EDGE] dp while
+ * rows move.
  */
-private fun Modifier.edgeFaded(y: () -> Float, scale: () -> Float = { 1f }, alpha: () -> Float): Modifier = this
-    .graphicsLayer {
+private fun Modifier.rowPlaced(scale: () -> Float = { 1f }, alpha: () -> Float): Modifier =
+    graphicsLayer {
         val s = scale()
         scaleX = s
         scaleY = s
         transformOrigin = TransformOrigin(0f, 0f)
         this.alpha = alpha()
-        compositingStrategy = if (this.alpha > 0f && y() < EDGE) CompositingStrategy.Offscreen else CompositingStrategy.Auto
-    }
-    .drawWithContent {
-        drawContent()
-        val top = y()
-        if (top < EDGE) {
-            val s = scale()
-            val edge = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = (-top / s).dp.toPx(), endY = ((EDGE - top) / s).dp.toPx())
-            drawRect(edge, blendMode = BlendMode.DstIn)
-        }
     }
 
 /** How long focus must rest on a card before its picture may fade in; the fallback read waits the full [FOCUS_REST_MS]. */
@@ -468,6 +480,10 @@ private fun HeroPicture(focusedKey: String, known: Hero?, landed: Long, modifier
                 ServerImage(
                     picture.path,
                     Modifier.fillMaxSize().graphicsLayer {
+                        // One picture is one draw, so taking the alpha on that draw gives the same pixels as fading it
+                        // through a 1344 × 756 offscreen buffer. Measured with the row fix: Home Up frames over 33 ms
+                        // per run went from 15 to 18 down to 7 to 15.
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
                         if (arriving) {
                             alpha = inAlpha.value
                             scaleX = inScale.value

@@ -216,6 +216,8 @@ internal fun RailCard(
     modifier: Modifier,
     width: Dp = 104.dp,
     caption: Boolean = true,
+    // False shows the poster without its fade-in.
+    fadeIn: Boolean = true,
 ) {
     when (item) {
         is RailItem.Title -> {
@@ -235,7 +237,7 @@ internal fun RailCard(
                 unwatched = if (item.inContinueWatching) 0 else unwatched(title.watch),
                 watchProgress = item.progress,
                 caption = caption,
-            ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize()) }
+            ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn) }
         }
         is RailItem.Found -> PosterTile(
             title = item.result.title,
@@ -245,7 +247,7 @@ internal fun RailCard(
             width = width,
             caption = caption,
         ) {
-            ServerImage(item.result.posterUrl, Modifier.fillMaxSize())
+            ServerImage(item.result.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn)
             val mark = item.mark
             if (mark != null) {
                 val place = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
@@ -262,7 +264,7 @@ internal fun RailCard(
                 modifier = modifier,
                 width = width,
                 caption = false,
-            ) { ServerImage(library.playlistCollage(item.playlist.id).encodedPath, Modifier.fillMaxSize()) }
+            ) { ServerImage(library.playlistCollage(item.playlist.id).encodedPath, Modifier.fillMaxSize(), fadeIn = fadeIn) }
         }
     }
 }
