@@ -228,19 +228,22 @@ private fun HomeRow(
     val window = cardWindow(card, count)
     val firstPlace = remember { row - open }
     var built by remember { mutableIntStateOf(if (firstPlace == -1 || firstPlace >= 2) 0 else Int.MAX_VALUE) }
-    LaunchedEffect(row - open) {
-        if (row - open != firstPlace) {
+    // A row that has moved is complete in the same composition, so the page's focus request after an Up finds its card.
+    val moved = row - open != firstPlace
+    LaunchedEffect(moved) {
+        if (moved) {
             built = Int.MAX_VALUE
             return@LaunchedEffect
         }
-        // Start after the 220 ms slide: building 2 cards cost the main thread 5 to 8 ms in each slide frame.
-        delay(220)
+        // One card a frame from the start: about 9 frames, so the row is complete before the next Up or Down (240 ms).
         while (built < window.count()) {
             withFrameNanos { }
             built += CARDS_PER_FRAME
         }
         built = Int.MAX_VALUE
     }
+    val complete = moved || built >= window.count()
+    val inSight = row - open == 0 || row - open == 1
 
     val titlePlaced = remember(top, fade, openness) {
         Modifier.rowPlaced(x = { 16f }, y = { top.value + EDGE }, alpha = { fade.value * (0.5f + 0.5f * openness.value) })
@@ -252,13 +255,13 @@ private fun HomeRow(
         maxLines = 1,
         modifier = titlePlaced,
     )
-    // Only the cards near the screen are composed. A row first composed out of sight (above the open row, or two below it) adds them CARDS_PER_FRAME per frame, so an Up or Down press builds no cards, and they start once the slide ends; if the row moves before it is complete, the rest are built at once.
+    // Only the cards near the screen are composed. A row first composed out of sight (above the open row, or two below it) adds them CARDS_PER_FRAME per frame; if the row moves before it is complete, the rest are built at once.
     // No condition inside the loop: an `if … continue` there gives every pass its own group, so `key` can no longer move a
     // card when the window's first card changes, and every Left or Right press rebuilt the whole row (45 ms frames).
-    val last = if (built >= window.count()) window.last else window.first + built - 1
+    val last = if (complete) window.last else window.first + built - 1
     for (index in window.first..last) {
         val item = rail.items[index]
-        key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, outOfSight = built != Int.MAX_VALUE) }
+        key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, inSight) }
     }
 }
 
@@ -277,7 +280,7 @@ private fun HomeCard(
     library: LibraryApi,
     onOpen: (RailItem) -> Unit,
     onChanged: () -> Unit,
-    outOfSight: Boolean,
+    inSight: Boolean,
 ) {
     // Positions are layer translations in whole pixels. The hold-OK list reads the card's window bounds when it opens, and those include the translation.
     val placed = remember(index, openness, slideOpen, slideClosed, top, fade) {
@@ -290,16 +293,18 @@ private fun HomeCard(
     }
         // Only the open row's remembered card can take focus, so focus coming from the side menu lands on it.
         .then(if (focusable) Modifier.focusRequester(requester) else Modifier.focusProperties { canFocus = false })
-    // A card built out of sight shows its poster without the 200 ms fade-in nobody would see: each fade frame painted
-    // the card's layer again, 4 to 6 cards a frame after a Down.
-    val fadeIn = remember { !outOfSight }
+    // A card built out of sight loads its poster without the 200 ms fade-in nobody would see: each fade frame painted
+    // the card's layer again, 4 to 6 cards a frame after a Down. Once its row comes into sight the card turns the fade on
+    // for good: a poster already loaded comes from memory, which never fades; one still loading fades in as usual.
+    var fadeIn by remember { mutableStateOf(inSight) }
+    SideEffect { if (inSight) fadeIn = true }
     RailCard(item, library, onOpen = { onOpen(item) }, onChanged = onChanged, modifier = placed, width = 112.dp, caption = false, fadeIn = fadeIn)
 }
 
 private const val CLOSED_SCALE = 90f / 112f
 
 /** How many cards a row composed out of sight adds per frame. */
-private const val CARDS_PER_FRAME = 2
+private const val CARDS_PER_FRAME = 1
 
 /** The soft top edge of the rows' area, in dp: it ends where the open row's title starts, 206 down the page. */
 private const val EDGE = 36f
