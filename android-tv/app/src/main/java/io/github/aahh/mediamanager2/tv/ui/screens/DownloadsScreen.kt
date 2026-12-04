@@ -229,7 +229,8 @@ fun DownloadsScreen(feed: DownloadsFeed, library: LibraryApi, queue: QueueApi, o
         if (ask && hash != null) {
             scope.launch {
                 val answer = (queue.advice(hash) as? ApiResult.Ok)?.value?.let(::adviceSentence)
-                panel = panel?.takeIf { it.key == item.key }?.copy(advice = answer, checking = false)
+                val open = panel
+                if (open?.key == item.key) panel = open.copy(advice = answer, checking = false)
             }
         }
     }
@@ -255,10 +256,10 @@ fun DownloadsScreen(feed: DownloadsFeed, library: LibraryApi, queue: QueueApi, o
                     feed.reload()
                 }
                 result is ApiResult.Error -> {
-                    panel = still?.copy(inFlight = false, error = if (removal) "$name didn’t remove it. Try again." else "$name didn’t grab it. Try again.")
+                    if (still != null) panel = still.copy(inFlight = false, error = if (removal) "$name didn’t remove it. Try again." else "$name didn’t grab it. Try again.")
                     feed.reload()
                 }
-                else -> panel = still?.copy(inFlight = false, error = "Can’t reach Media Manager.")
+                else -> if (still != null) panel = still.copy(inFlight = false, error = "Can’t reach Media Manager.")
             }
         }
     }
@@ -318,7 +319,13 @@ fun DownloadsScreen(feed: DownloadsFeed, library: LibraryApi, queue: QueueApi, o
     LaunchedEffect(current, panel?.key) {
         val open = panel ?: return@LaunchedEffect
         val item = current.firstOrNull { it.key == open.key }
-        if (item != null && choicesFor(item).isNotEmpty()) return@LaunchedEffect
+        if (item != null && choicesFor(item).isNotEmpty()) {
+            // Asked to confirm a removal the row no longer offers: back to its choices.
+            if (open.step == PanelStep.Confirm && DownloadChoice.RemoveAndSearch !in choicesFor(item)) {
+                panel = open.copy(step = PanelStep.Choices, focusRemove = false, error = null)
+            }
+            return@LaunchedEffect
+        }
         val before = frozenKeys ?: shownKeys
         panel = null
         frozenKeys = null
@@ -347,7 +354,7 @@ fun DownloadsScreen(feed: DownloadsFeed, library: LibraryApi, queue: QueueApi, o
         }
     }
     // The whole panel sits above the bottom fade.
-    LaunchedEffect(panel?.key, panel?.step) {
+    LaunchedEffect(panel?.key, panel?.step, panel?.advice, panel?.checking, panel?.error) {
         val key = panel?.key ?: return@LaunchedEffect
         withFrameNanos { }
         val info = list.layoutInfo
