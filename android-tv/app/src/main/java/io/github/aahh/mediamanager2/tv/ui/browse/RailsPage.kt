@@ -222,8 +222,8 @@ internal fun RailCard(
     downloadingPercent: Int? = null,
     // How open the card's row is, 0 to 1; only a corner tag uses it, so closed rows show none.
     open: () -> Float = { 1f },
-    // False shows the poster without its fade-in.
-    fadeIn: Boolean = true,
+    // See ServerImage's fadeIn: null keeps the loader's fade.
+    fadeIn: (() -> Boolean)? = null,
 ) {
     when (item) {
         is RailItem.Title -> {

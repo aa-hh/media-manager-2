@@ -3,15 +3,24 @@ package io.github.aahh.mediamanager2.tv.ui.components
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.decode.DataSource
+import kotlinx.coroutines.launch
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -62,8 +71,10 @@ val LocalServerImages = staticCompositionLocalOf<ServerImages?> { null }
 
 /**
  * A picture from our server at [path], filling [modifier]; nothing while it loads, when it fails or when [path] is null.
- * With [timing] set, logs how long the load took from when that path was first composed. [fadeIn] false shows it
- * without the loader's 200 ms fade.
+ * With [timing] set, logs how long the load took from when that path was first composed. With [fadeIn] set, the
+ * loader's 200 ms fade is off and the picture fades in over 200 ms only if [fadeIn] returns true when it arrives from
+ * the network or disk (one from memory never fades, as with the loader's fade). The request stays the same either way,
+ * so a load in progress is never restarted.
  */
 @Composable
 fun ServerImage(
@@ -74,7 +85,7 @@ fun ServerImage(
     onSuccess: () -> Unit = {},
     onError: () -> Unit = {},
     timing: String? = null,
-    fadeIn: Boolean = true,
+    fadeIn: (() -> Boolean)? = null,
 ) {
     val images = LocalServerImages.current ?: return
     val url = path?.let(images::url) ?: return
@@ -83,15 +94,21 @@ fun ServerImage(
         if (timing != null) Log.i(TIMING_TAG, "$timing load ms=${SystemClock.uptimeMillis() - start} ok=$ok path=$path")
     }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var alpha by remember(url) { mutableFloatStateOf(1f) }
     AsyncImage(
-        model = if (fadeIn) url else remember(url) { ImageRequest.Builder(context).data(url).crossfade(false).build() },
+        model = if (fadeIn == null) url else remember(url) { ImageRequest.Builder(context).data(url).crossfade(false).build() },
         contentDescription = null,
         imageLoader = images.loader,
-        modifier = modifier,
+        modifier = if (fadeIn == null) modifier else modifier.graphicsLayer { this.alpha = alpha },
         alignment = alignment,
         contentScale = contentScale,
-        onSuccess = {
+        onSuccess = { state ->
             log(true)
+            if (fadeIn?.invoke() == true && state.result.dataSource != DataSource.MEMORY_CACHE) {
+                alpha = 0f
+                scope.launch { animate(0f, 1f, animationSpec = tween(200)) { value, _ -> alpha = value } }
+            }
             onSuccess()
         },
         onError = {
