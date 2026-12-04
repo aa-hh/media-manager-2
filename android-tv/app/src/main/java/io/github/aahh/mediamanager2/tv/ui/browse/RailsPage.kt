@@ -216,8 +216,8 @@ internal fun RailCard(
     modifier: Modifier,
     width: Dp = 104.dp,
     caption: Boolean = true,
-    // False shows the poster without its fade-in.
-    fadeIn: Boolean = true,
+    // See ServerImage's fadeIn: null keeps the loader's fade.
+    fadeIn: (() -> Boolean)? = null,
 ) {
     when (item) {
         is RailItem.Title -> {
