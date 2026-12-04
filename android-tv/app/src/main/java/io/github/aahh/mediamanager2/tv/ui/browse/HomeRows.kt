@@ -257,9 +257,10 @@ private fun HomeRow(
     // Only the cards near the screen are composed, so an Up or Down press builds a few cards, not whole rows.
     // No condition inside the loop: an `if … continue` there gives every pass its own group, so `key` can no longer move a
     // card when the window's first card changes, and every Left or Right press rebuilt the whole row (45 ms frames).
+    val inSight = row - open == 0 || row - open == 1
     for (index in cardWindow(card, count)) {
         val item = rail.items[index]
-        key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, outOfSight = row - open !in 0..1) }
+        key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, inSight) }
     }
 }
 
@@ -278,7 +279,7 @@ private fun HomeCard(
     library: LibraryApi,
     onOpen: (RailItem) -> Unit,
     onChanged: () -> Unit,
-    outOfSight: Boolean,
+    inSight: Boolean,
 ) {
     // Positions go through a placement offset, so the hold-OK list is anchored where the card really is.
     val placed = Modifier
@@ -289,9 +290,11 @@ private fun HomeCard(
         )
         // Only the open row's remembered card can take focus, so focus coming from the side menu lands on it.
         .then(if (focusable) Modifier.focusRequester(requester) else Modifier.focusProperties { canFocus = false })
-    // A card built out of sight shows its poster without the 200 ms fade-in nobody would see: each fade frame painted
-    // the card's layer again, 4 to 6 cards a frame after a Down.
-    val fadeIn = remember { !outOfSight }
+    // A card built out of sight loads its poster without the 200 ms fade-in nobody would see: each fade frame painted
+    // the card's layer again, 4 to 6 cards a frame after a Down. Once its row comes into sight the card turns the fade on
+    // for good: a poster already loaded comes from memory, which never fades; one still loading fades in as usual.
+    var fadeIn by remember { mutableStateOf(inSight) }
+    SideEffect { if (inSight) fadeIn = true }
     RailCard(item, library, onOpen = { onOpen(item) }, onChanged = onChanged, modifier = placed, width = 112.dp, caption = false, fadeIn = fadeIn)
 }
 
