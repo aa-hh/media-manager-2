@@ -1,15 +1,19 @@
 package io.github.aahh.mediamanager2.tv.ui.browse
 
+import io.github.aahh.mediamanager2.tv.api.ApiResult
 import io.github.aahh.mediamanager2.tv.api.CalendarEntry
 import io.github.aahh.mediamanager2.tv.api.CalendarOutcome
+import io.github.aahh.mediamanager2.tv.api.CalendarReply
 import io.github.aahh.mediamanager2.tv.api.CalendarServices
 import io.github.aahh.mediamanager2.tv.ui.components.CardTag
 import io.github.aahh.mediamanager2.tv.ui.components.TagTone
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class CalendarTest {
@@ -69,17 +73,51 @@ class CalendarTest {
         episode(12, "2026-12-24T23:30:00Z"),
     )
 
-    // Red when days are cut in UTC instead of the TV's zone, the range or the past row's order changes, or a show's
-    // episodes on one day stop sharing a card.
+    // Red when days are cut in UTC instead of the TV's zone, the range or the past row's order changes, a show's
+    // episodes on one day stop sharing a card, or the two windows change or one exceeds the server's 45 days.
     @Test
     fun entriesBecomeOneRowPerDayWithThePastWeekFirst() {
-        assertEquals(Instant.parse("2026-11-26T23:00:00Z") to Instant.parse("2026-12-24T23:00:00Z"), calendarWindow(today, zone))
+        assertEquals(
+            listOf(
+                Instant.parse("2026-11-26T23:00:00Z") to Instant.parse("2026-12-17T23:00:00Z"),
+                Instant.parse("2026-12-17T23:00:00Z") to Instant.parse("2027-01-18T23:00:00Z"),
+            ),
+            calendarWindows(today, zone),
+        )
         val rows = calendarRows(weekEntries(), today, zone)
-        assertEquals(listOf("past", "day:2026-12-04", "day:2026-12-05", "day:2026-12-08", "day:2026-12-24"), rows.map { it.key })
+        assertEquals(listOf("past", "day:2026-12-04", "day:2026-12-05", "day:2026-12-08", "later"), rows.map { it.key })
         assertEquals(listOf("2026-12-02/radarr:5/cinema", "2026-12-01/sonarr:7", "2026-11-27/sonarr:12"), rows[0].cards.map { it.key })
         assertEquals(listOf("2026-12-04/sonarr:10", "2026-12-04/radarr:3/digital", "2026-12-04/sonarr:7"), rows[1].cards.map { it.key })
         assertEquals(listOf("2026-12-05/sonarr:7"), rows[2].cards.map { it.key })
         assertEquals(listOf(104, 105), rows[2].cards.single().entries.map { it.id })
+        assertEquals(listOf("2026-12-24/sonarr:12", "2026-12-25/sonarr:12"), rows.last().cards.map { it.key })
+    }
+
+    // Red when day 13 moves into Later, day 14 gets its own row, or the 45-day end moves.
+    @Test
+    fun laterHoldsDays14To45() {
+        val rows = calendarRows(
+            listOf(
+                episode(21, "2026-12-17T20:00:00Z"),
+                episode(22, "2026-12-18T20:00:00Z"),
+                episode(23, "2027-01-18T20:00:00Z"),
+                episode(24, "2027-01-19T20:00:00Z"),
+            ),
+            today,
+            zone,
+        )
+        assertEquals(listOf("day:2026-12-17", "later"), rows.map { it.key })
+        assertEquals(listOf("2026-12-18/sonarr:22", "2027-01-18/sonarr:23"), rows[1].cards.map { it.key })
+        assertEquals("18 Dec to 18 Jan", calendarLaterDates(today))
+    }
+
+    // Red when a Later card shows the air time, or a film in Later loses its kind.
+    @Test
+    fun aLaterCardShowsItsDate() {
+        fun laterTag(card: CalendarCard) = calendarTag(card, calendarStatus(card, emptyMap(), now), emptyMap(), zone, later = true)
+        assertEquals(CardTag("22 Dec"), laterTag(card(episode(7, "2026-12-22T20:00:00Z"))))
+        assertEquals(CardTag("Cinemas"), laterTag(card(film(1, "cinema", "2026-12-22T00:00:00Z"))))
+        assertEquals(CardTag("Here", tick = true), laterTag(card(episode(7, "2026-12-01T20:00:00Z", hasFile = true))))
     }
 
     // Red when the order of the five rules changes, a cinema date reads missing, or a second tag rule is added.
@@ -155,12 +193,10 @@ class CalendarTest {
         assertEquals(listOf("Mon 7", "Wed 9"), line.filter { it.empty }.map { it.text })
         val second = calendarDayLine(LocalDate.of(2026, 12, 11), today, rows)
         assertEquals("Fri 11" to "Thu 17", second.first().text to second.last().text)
-        val third = calendarDayLine(LocalDate.of(2026, 12, 24), today, rows)
-        assertEquals("Fri 18" to "Thu 24", third.first().text to third.last().text)
     }
 
     // Red when the page opens on This past week while a later day has something, or coming back from a title page loses
-    // the card.
+    // the card, or the page opens on This past week while Later has something.
     @Test
     fun thePageOpensOnTodayOrTheNextDayWithSomething() {
         fun row(key: String, date: LocalDate?, count: Int = 1) =
@@ -170,6 +206,7 @@ class CalendarTest {
         assertEquals(HomeFocus(1, mapOf("day:2026-12-04" to 0)), calendarOpeningFocus(week, null))
         assertEquals(HomeFocus(1, mapOf("day:2026-12-06" to 0)), calendarOpeningFocus(listOf(past, row("day:2026-12-06", today.plusDays(2))), null))
         assertEquals(HomeFocus(0, mapOf("past" to 0)), calendarOpeningFocus(listOf(past), null))
+        assertEquals(HomeFocus(1, mapOf("later" to 0)), calendarOpeningFocus(listOf(past, row("later", null)), null))
         assertEquals(HomeFocus(), calendarOpeningFocus(emptyList(), null))
         assertEquals(HomeFocus(1, mapOf("day:2026-12-04" to 2)), calendarOpeningFocus(week, "day:2026-12-04/2"))
         assertEquals(calendarOpeningFocus(week, null), calendarOpeningFocus(week, "gone"))
@@ -180,7 +217,8 @@ class CalendarTest {
     fun railsCarryEachCardsPosterTagAndWords() {
         val rows = calendarRows(weekEntries(), today, zone)
         val rails = calendarRails(rows, emptyMap(), mapOf("sonarr:7" to "/p7.jpg"), today, now, zone)
-        assertEquals(listOf("This past week", "Today", "Tomorrow", "Tue 8", "Thu 24"), rails.map { it.label })
+        assertEquals(listOf("This past week", "Today", "Tomorrow", "Tue 8", "Later"), rails.map { it.label })
+        assertEquals(CardTag("24 Dec"), (rails.last().items.first() as RailItem.Tagged).tag)
         assertEquals(
             RailItem.Tagged("2026-12-04/sonarr:7", "sonarr", 7, "Northbound", "/p7.jpg", CardTag("21:00"), "Season 3 · Episode 2 · The Crossing", "Tonight at 21:00"),
             rails[1].items.last(),
@@ -199,5 +237,23 @@ class CalendarTest {
         assertEquals("Shows and films couldn’t load", note("unreachable", "rejected"))
         assertNull(note("ok", "not_configured"))
         assertNull(calendarNote(null))
+    }
+
+    // Red when a failed second request is ignored and the page shows without Later, a repeated entry is kept, or a
+    // service that failed in only one request goes unsaid.
+    @Test
+    fun theTwoReadsBecomeOneReply() {
+        fun services(sonarr: String) = CalendarServices(CalendarOutcome(sonarr), CalendarOutcome("ok"))
+        val shared = episode(7, "2026-12-17T23:00:00Z")
+        val near = episode(7, "2026-12-10T20:00:00Z")
+        val far = episode(8, "2026-12-20T20:00:00Z")
+        val first = ApiResult.Ok(200, CalendarReply(listOf(near, shared), services("ok")))
+        val second = ApiResult.Ok(200, CalendarReply(listOf(shared, far), services("unreachable")))
+        assertEquals(ApiResult.Ok(200, CalendarReply(listOf(near, shared, far), services("unreachable"))), calendarResult(first, second))
+
+        val failed = ApiResult.Failed(IOException("offline"))
+        assertSame(failed, calendarResult(first, failed))
+        val error = ApiResult.Error(500, null)
+        assertSame(error, calendarResult(error, second))
     }
 }

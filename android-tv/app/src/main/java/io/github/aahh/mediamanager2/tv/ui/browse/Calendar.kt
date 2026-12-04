@@ -1,7 +1,9 @@
 package io.github.aahh.mediamanager2.tv.ui.browse
 
+import io.github.aahh.mediamanager2.tv.api.ApiResult
 import io.github.aahh.mediamanager2.tv.api.CalendarEntry
 import io.github.aahh.mediamanager2.tv.api.CalendarOutcome
+import io.github.aahh.mediamanager2.tv.api.CalendarReply
 import io.github.aahh.mediamanager2.tv.api.CalendarServices
 import io.github.aahh.mediamanager2.tv.ui.components.CardTag
 import io.github.aahh.mediamanager2.tv.ui.components.TagTone
@@ -22,20 +24,42 @@ private val ROW_DAY = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
 private val ROW_DAY_MONTH = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 private val DAY_MONTH = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
-/** The read's window: from the start of the seventh day before [today] to the start of the 21st day after, in [zone]. */
-fun calendarWindow(today: LocalDate, zone: ZoneId): Pair<Instant, Instant> =
-    today.minusDays(7).atStartOfDay(zone).toInstant() to today.plusDays(21).atStartOfDay(zone).toInstant()
+/**
+ * The read's two windows, each from a start of day to a start of day in [zone]: the seventh day before [today] to day 14
+ * (This past week and the day rows), then day 14 to day 46 (Later, days 14 to 45). Two, because the server takes at
+ * most 45 days per request.
+ */
+fun calendarWindows(today: LocalDate, zone: ZoneId): List<Pair<Instant, Instant>> = listOf(
+    today.minusDays(7).atStartOfDay(zone).toInstant() to today.plusDays(14).atStartOfDay(zone).toInstant(),
+    today.plusDays(14).atStartOfDay(zone).toInstant() to today.plusDays(46).atStartOfDay(zone).toInstant(),
+)
+
+/**
+ * The two reads as one: the first that is not Ok, else one reply with [first]'s entries then [second]'s, an entry both
+ * returned kept once. Each service's outcome is [first]'s, unless only [second] says it failed or [first] has none.
+ */
+fun calendarResult(first: ApiResult<CalendarReply>, second: ApiResult<CalendarReply>): ApiResult<CalendarReply> {
+    if (first !is ApiResult.Ok) return first
+    if (second !is ApiResult.Ok) return second
+    fun failed(outcome: CalendarOutcome?) = outcome?.kind == "unreachable" || outcome?.kind == "rejected"
+    fun pick(a: CalendarOutcome?, b: CalendarOutcome?) = if (a == null || (failed(b) && !failed(a))) b else a
+    val a = first.value
+    val b = second.value
+    val services = CalendarServices(pick(a.services?.sonarr, b.services?.sonarr), pick(a.services?.radarr, b.services?.radarr))
+    return ApiResult.Ok(first.status, CalendarReply((a.entries + b.entries).distinct(), services))
+}
 
 /** One card: one show's episodes on one local [date], or one film release. [time] is its earliest entry's instant. */
 data class CalendarCard(val key: String, val date: LocalDate, val time: Instant, val entries: List<CalendarEntry>)
 
-/** One row: a day, or This past week when [date] is null. */
+/** One row: a day, or, when [date] is null, This past week or Later; the [key] (`past` or `later`) tells them apart. */
 data class CalendarRow(val key: String, val date: LocalDate?, val cards: List<CalendarCard>)
 
 /**
  * This past week (the seven days before [today], newest first; left out when empty), then one row per day from [today] to
- * 20 days ahead that has a card, earliest first. Days are cut in [zone]. An entry that does not parse, is neither an
- * episode nor a film, or falls outside those days is dropped.
+ * 13 days ahead that has a card, earliest first, then Later (days 14 to 45, earliest first; left out when empty). Days
+ * are cut in [zone]. An entry that does not parse, is neither an episode nor a film, or falls outside those days is
+ * dropped.
  */
 fun calendarRows(entries: List<CalendarEntry>, today: LocalDate, zone: ZoneId): List<CalendarRow> {
     val groups = LinkedHashMap<String, MutableList<Pair<CalendarEntry, Instant>>>()
@@ -44,7 +68,7 @@ fun calendarRows(entries: List<CalendarEntry>, today: LocalDate, zone: ZoneId): 
         val instant = runCatching { Instant.parse(entry.at) }.getOrNull() ?: continue
         val day = instant.atZone(zone).toLocalDate()
         val n = ChronoUnit.DAYS.between(today, day)
-        if (n < -7 || n > 20) continue
+        if (n < -7 || n > 45) continue
         val key = when {
             isEpisode(entry) -> "$day/sonarr:${entry.seriesId}"
             entry.kind == "movie" -> "$day/radarr:${entry.id}/${entry.release}"
@@ -60,9 +84,12 @@ fun calendarRows(entries: List<CalendarEntry>, today: LocalDate, zone: ZoneId): 
     return buildList {
         val past = cards.filter { it.date < today }.sortedByDescending { it.time }
         if (past.isNotEmpty()) add(CalendarRow("past", null, past))
-        cards.filter { it.date >= today }.sortedBy { it.time }.groupBy { it.date }.toSortedMap().forEach { (day, dayCards) ->
+        val later = today.plusDays(14)
+        cards.filter { it.date >= today && it.date < later }.sortedBy { it.time }.groupBy { it.date }.toSortedMap().forEach { (day, dayCards) ->
             add(CalendarRow("day:$day", day, dayCards))
         }
+        val laterCards = cards.filter { it.date >= later }.sortedBy { it.time }
+        if (laterCards.isNotEmpty()) add(CalendarRow("later", null, laterCards))
     }
 }
 
@@ -87,8 +114,11 @@ fun calendarStatus(card: CalendarCard, downloads: Map<String, Int?>, now: Instan
     }
 }
 
-/** The card's one corner tag for its [status]; a download shows the mean percent of its downloading entries. */
-fun calendarTag(card: CalendarCard, status: CalendarStatus, downloads: Map<String, Int?>, zone: ZoneId): CardTag = when (status) {
+/**
+ * The card's one corner tag for its [status]; a download shows the mean percent of its downloading entries. A waiting
+ * episode shows its air time, or its date ("22 Dec") when the card is in Later ([later]).
+ */
+fun calendarTag(card: CalendarCard, status: CalendarStatus, downloads: Map<String, Int?>, zone: ZoneId, later: Boolean = false): CardTag = when (status) {
     CalendarStatus.Missing -> CardTag("Missing", TagTone.Red)
     CalendarStatus.Downloading -> {
         val percents = card.entries.map(::downloadKey).filter { it in downloads }.map { downloads[it] ?: 0 }
@@ -105,7 +135,7 @@ fun calendarTag(card: CalendarCard, status: CalendarStatus, downloads: Map<Strin
             },
         )
     } else {
-        CardTag(TIME.format(card.time.atZone(zone)))
+        CardTag(if (later) DAY_MONTH.format(card.date) else TIME.format(card.time.atZone(zone)))
     }
 }
 
@@ -200,10 +230,13 @@ fun calendarRowName(date: LocalDate, today: LocalDate): String = when (ChronoUni
 /** This past week's dates: "27 Nov to 3 Dec". */
 fun calendarPastDates(today: LocalDate): String = "${DAY_MONTH.format(today.minusDays(7))} to ${DAY_MONTH.format(today.minusDays(1))}"
 
+/** Later's dates: "18 Dec to 18 Jan". */
+fun calendarLaterDates(today: LocalDate): String = "${DAY_MONTH.format(today.plusDays(14))} to ${DAY_MONTH.format(today.plusDays(45))}"
+
 /** One name in the line of day names over the open row; [empty] when no row has that day. */
 data class DayName(val text: String, val open: Boolean, val empty: Boolean)
 
-/** The seven days of [open]'s week counted from [today] (days 0 to 6, 7 to 13 or 14 to 20), named as the rows are. */
+/** The seven days of [open]'s week counted from [today] (days 0 to 6 or 7 to 13), named as the rows are. */
 fun calendarDayLine(open: LocalDate, today: LocalDate, rows: List<CalendarRow>): List<DayName> {
     val start = today.plusDays(ChronoUnit.DAYS.between(today, open) / 7 * 7)
     val days = rows.mapNotNull { it.date }.toSet()
@@ -212,7 +245,7 @@ fun calendarDayLine(open: LocalDate, today: LocalDate, rows: List<CalendarRow>):
 
 /**
  * Where the page opens: on the card [returnTo] names (coming back from a title page), else on the first card of the first
- * day row (Today, or the next day with something), else on This past week.
+ * day row (Today, or the next day with something), else Later, else This past week.
  */
 fun calendarOpeningFocus(rows: List<CalendarRow>, returnTo: String?): HomeFocus {
     if (returnTo != null) {
@@ -222,7 +255,7 @@ fun calendarOpeningFocus(rows: List<CalendarRow>, returnTo: String?): HomeFocus 
         }
     }
     if (rows.isEmpty()) return HomeFocus()
-    val r = rows.indexOfFirst { it.date != null }.takeIf { it >= 0 } ?: 0
+    val r = rows.indexOfFirst { it.key != "past" }.takeIf { it >= 0 } ?: 0
     return HomeFocus(r, mapOf(rows[r].key to 0))
 }
 
@@ -250,12 +283,17 @@ fun calendarRails(
             id = id,
             name = (if (film) first.title else first.seriesTitle).orEmpty(),
             posterPath = posters["$service:$id"],
-            tag = calendarTag(card, status, downloads, zone),
+            tag = calendarTag(card, status, downloads, zone, later = row.key == "later"),
             facts = calendarFacts(card),
             summary = calendarWhen(card, status, today, now, zone),
         )
     }
-    Rail(row.key, if (row.date == null) "This past week" else calendarRowName(row.date, today), items)
+    val label = when {
+        row.key == "past" -> "This past week"
+        row.key == "later" -> "Later"
+        else -> calendarRowName(row.date!!, today)
+    }
+    Rail(row.key, label, items)
 }
 
 /** The line added to the open row's title when Sonarr or Radarr did not answer; null when both did or are not set up. */
