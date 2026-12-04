@@ -17139,3 +17139,162 @@ test('the desktop player reads mpv\'s whole track list from one reply and starts
   ]);
   for (const nothing of [null, '', 'not json', '{}']) assert.deepEqual(tracksFrom(nothing), []);
 });
+
+// Moving the in-flight grab back into PickRelease's own state, so a reopened panel offers Grab for a release still being sent, turns this red.
+test('a grab in flight is not sent again from a reopened Pick a release panel', async (t) => {
+  const { chromium } = await import('playwright');
+  let browser;
+  try {
+    browser = await chromium.launch();
+  } catch (error) {
+    if (process.env.CI) throw error;
+    t.skip('Chromium is not installed: run sh scripts/setup.sh');
+    return;
+  }
+  t.after(() => browser.close());
+  const until = async (what, check, ceiling = 30_000) => {
+    const started = Date.now();
+    while (!(await check())) {
+      if (Date.now() - started > ceiling) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
+  // Stand-in Sonarr: the repo's arr fake behind a real port, holding every grab until the test lets it answer.
+  const fake = createArrFake({ apiKey: 'test-key' });
+  fake.state.series = [{
+    id: 5, title: 'Severance', year: 2022, monitored: true, tags: [], images: [], qualityProfileId: 1, path: '/tv/Severance',
+    seasons: [{ seasonNumber: 2, monitored: true, statistics: { episodeFileCount: 0, episodeCount: 2, totalEpisodeCount: 2, sizeOnDisk: 0 } }],
+  }];
+  fake.state.episodes = [201, 202].map((id, index) => ({
+    id, seriesId: 5, seasonNumber: 2, episodeNumber: index + 1, title: `Episode ${index + 1}`, monitored: true,
+    airDateUtc: new Date(Date.UTC(2026, 6, 4) + index * 7 * 86_400_000).toISOString(), hasFile: false,
+  }));
+  const release = (guid, title) => ({
+    guid, indexerId: 1, indexer: 'PrivateHD', title, quality: { quality: { name: 'WEBDL-1080p' } }, size: 4_100_000_000, ageHours: 30,
+    seeders: 120, leechers: 3, approved: true, rejections: [], customFormatScore: 0, customFormats: [], indexerFlags: 0, protocol: 'torrent',
+    downloadUrl: `https://indexer.test/${guid}`, mappedEpisodeInfo: [{ id: 201 }], episodeRequested: true,
+  });
+  const forEpisode201 = [
+    release('r01', 'Severance.S02E01.1080p.ATVP.WEB-DL.DDP5.1.H.264-FLUX'),
+    release('r02', 'Severance.S02E01.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb'),
+  ];
+  let answerGrab;
+  const grabAnswered = new Promise((resolve) => { answerGrab = resolve; });
+  t.after(() => answerGrab());
+  fake.routes.push(async (method, url) => {
+    if (url.pathname === '/api/v3/release' && method === 'GET') {
+      return { status: 200, body: url.searchParams.get('episodeId') === '201' ? forEpisode201 : [] };
+    }
+    if (url.pathname === '/api/v3/release' && method === 'POST') {
+      await grabAnswered;
+      return { status: 200, body: {} };
+    }
+    if (url.pathname === '/api/v3/qualityprofile/1' && method === 'GET') {
+      return { status: 200, body: { items: [{ quality: { name: 'WEBDL-1080p' }, items: [] }] } };
+    }
+    return undefined;
+  });
+  const grabPosts = () => fake.requests.filter((request) => request.method === 'POST' && request.path === '/api/v3/release').length;
+  const { createServer } = await import('node:http');
+  const sonarr = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length === 0 ? undefined : Buffer.concat(chunks).toString('utf8');
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([, value]) => typeof value === 'string'));
+    const response = await fake.fetch(new URL(req.url, 'http://127.0.0.1'), { method: req.method, headers, body });
+    res.writeHead(response.status, { 'Content-Type': 'application/json' });
+    res.end(await response.text());
+  });
+  sonarr.listen(0, '127.0.0.1');
+  await once(sonarr, 'listening');
+  t.after(() => { sonarr.closeAllConnections(); sonarr.close(); });
+
+  // The app: settings and a session as scripts/screenshots/start.sh seeds them.
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-grab-in-flight-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = join(root, 'data', 'media-manager.sqlite');
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { setSetting } = await import(settingsModuleUrl);
+  const database = openDatabase(databasePath);
+  setSetting(database, 'serviceAddresses', 'sonarr.url', `http://127.0.0.1:${sonarr.address().port}`);
+  setSetting(database, 'credentials', 'sonarr.apiKey', 'test-key');
+  setSetting(database, 'serviceAddresses', 'radarr.url', 'http://127.0.0.1:65302');
+  setSetting(database, 'credentials', 'radarr.apiKey', 'test-key');
+  setSetting(database, 'serviceAddresses', 'rtorrent.url', 'http://127.0.0.1:1');
+  setSetting(database, 'credentials', 'rtorrent.username', 'x');
+  setSetting(database, 'credentials', 'rtorrent.password', 'x');
+  setSetting(database, 'serviceAddresses', 'plex.url', 'http://127.0.0.1:1');
+  setSetting(database, 'credentials', 'plex.token', 'x');
+  for (const key of ['downloads.sonarr', 'downloads.radarr', 'library.sonarr', 'library.radarr', 'versions.sonarr', 'versions.radarr']) {
+    const folder = join(root, 'folders', key);
+    await mkdir(folder, { recursive: true });
+    setSetting(database, 'hostPaths', key, folder);
+  }
+  const token = randomBytes(32).toString('base64url');
+  database.prepare('INSERT INTO sessions (token_hash, owner_id, expires_at) VALUES (?, 1, ?)')
+    .run(createHash('sha256').update(token, 'utf8').digest('base64url'), Date.now() + 86_400_000);
+  database.close();
+
+  const { createServer: createNetServer } = await import('node:net');
+  const reserved = createNetServer().listen(0, '127.0.0.1');
+  await once(reserved, 'listening');
+  const port = reserved.address().port;
+  await new Promise((resolve) => reserved.close(resolve));
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const env = {
+    ...process.env, DB_PATH: databasePath, HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', PORT: String(port), PLEX_OWNER_ID: '1', APP_ORIGIN: baseUrl,
+  };
+  delete env.TRACKER_RULES;
+  delete env.BACKUP_KEY;
+  delete env.BACKUP_RESTORE_KEY;
+  const child = spawn(process.execPath, [serverPath], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const exited = once(child, 'exit');
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const killTimer = setTimeout(() => child.kill('SIGKILL'), 5_000);
+      child.kill('SIGTERM');
+      try {
+        await exited;
+      } finally {
+        clearTimeout(killTimer);
+      }
+    }
+  });
+  await until('the server to listen', () => {
+    if (child.exitCode !== null) throw new Error(`Server exited before listening.\n${output}`);
+    return output.includes(`Listening on ${baseUrl}`);
+  }, 10_000);
+
+  const context = await browser.newContext();
+  await context.addCookies([{ name: 'mm_session', value: token, url: `${baseUrl}/` }]);
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/series/5`);
+  const pick = (id) => page.locator(`[data-row-key="episode:${id}"] button[aria-label="Pick a release"]`);
+  const rows = page.locator('[aria-label="Releases"] [role="row"]');
+
+  await pick(201).click();
+  const firstGrab = rows.locator('button:not([disabled])', { hasText: 'Grab' }).first();
+  await firstGrab.waitFor();
+  // A release row's title attribute starts with the release title.
+  const title = await firstGrab.evaluate((button) => button.closest('[role="row"]').getAttribute('title').split('\n')[0]);
+  await firstGrab.click();
+  await until('Sonarr to receive the grab', () => grabPosts() === 1);
+
+  await pick(202).click();
+  await page.locator('[data-row-key="episode:202"] button[aria-label="Close releases"]').waitFor();
+  await pick(201).click();
+  const row = page.locator(`[aria-label="Releases"] [role="row"][title^=${JSON.stringify(title)}]`);
+  const grab = row.locator('button', { hasText: 'Grab' });
+  await grab.waitFor();
+
+  assert.equal(await grab.getAttribute('aria-busy'), 'true', 'a reopened panel offers Grab for a release still being sent');
+  assert.equal(await grab.getAttribute('disabled'), null, 'Grab keeps keyboard focus while its grab is sent');
+  await grab.evaluate((button) => button.click());
+  answerGrab();
+  await grab.waitFor({ state: 'detached', timeout: 30_000 });
+  assert.equal(grabPosts(), 1);
+});
