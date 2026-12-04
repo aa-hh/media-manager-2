@@ -3468,7 +3468,7 @@ test('the TMDB client sends the key only to TMDB, parses partial replies and cac
   await t.test('title details from a reply with most fields missing', async () => {
     const { tmdb, calls } = connect(() => json({ id: 7, name: 'Show', keywords: { results: [{ id: 1, name: 'heist' }, { id: 'x' }] }, aggregate_credits: { cast: [{ id: 3, name: 'Ann', roles: [{ character: 'Lead' }] }, { name: 'No id' }] } }));
     assert.deepEqual(await tmdb.details('tv', 7), { kind: 'ok', value: {
-      id: 7, mediaType: 'tv', tvdbId: null, title: 'Show', overview: null, tagline: null, posterPath: null, backdropPath: null, logoPath: null, date: null, runtime: null,
+      id: 7, mediaType: 'tv', tvdbId: null, title: 'Show', overview: null, tagline: null, posterPath: null, backdropPath: null, logoPath: null, backdropPaths: [], date: null, runtime: null,
       status: null, voteAverage: null, genres: [], keywords: [{ id: 1, name: 'heist' }], recommendations: [], cast: [{ id: 3, name: 'Ann', character: 'Lead', profilePath: null }],
     } });
     assert.equal(calls[0].origin + calls[0].pathname, 'https://api.themoviedb.org/3/tv/7');
@@ -4365,6 +4365,54 @@ test('watch status from Plex marks library titles, both title pages and Continue
     assert.deepEqual(published.map(([, data]) => data.ratingKey).sort(), ['100', '300']);
   });
 
+  // Marking the whole show, or another episode's ratingKey, or answering 204 for an episode Sonarr or Plex lacks, turns this red.
+  await t.test('marking one episode writes only that episode\'s Plex item, and an unknown episode is not found', async () => {
+    const saved = fake.sonarr.state.episodes;
+    fake.sonarr.state.episodes = [...saved, episodeRecord({ id: 71, seriesId: 7, seasonNumber: 1, episodeNumber: 9, hasFile: true, episodeFile: { id: 711, path: '/tv/Severance/S01E09.mkv' } })];
+    const plex = writingPlex();
+    const { post, published } = connect({ fetch: plex.fetch });
+    try {
+      assert.deepEqual(await post('/sonarr/7/episodes/70/watched', { watched: true }), { status: 204, body: null });
+      assert.deepEqual(await post('/sonarr/7/episodes/70/watched', { watched: false }), { status: 204, body: null });
+      assert.deepEqual(plex.writes, [
+        'PUT /:/scrobble?identifier=com.plexapp.plugins.library&key=302',
+        'PUT /:/unscrobble?identifier=com.plexapp.plugins.library&key=302',
+      ]);
+      for (const deadline = Date.now() + 10_000; published.length < 2;) {
+        assert.ok(Date.now() < deadline, 'no watch event');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.deepEqual(published.map(([, data]) => data.ratingKey), ['300', '300']);
+      assert.deepEqual(await post('/sonarr/7/episodes/71/watched', { watched: true }), { status: 404, body: { error: 'not_found' } });
+      assert.deepEqual(await post('/sonarr/7/episodes/999/watched', { watched: true }), { status: 404, body: { error: 'not_found' } });
+      assert.equal(plex.writes.length, 2);
+      assert.deepEqual(await connect({ enabled: () => false }).post('/sonarr/7/episodes/70/watched', { watched: true }), { status: 503, body: { error: 'not_configured' } });
+      assert.equal((await post('/sonarr/7/episodes/70/watched', { watched: 'yes' })).status, 400);
+      assert.equal((await post('/sonarr/7/episodes/0/watched', { watched: true })).status, 400);
+    } finally {
+      fake.sonarr.state.episodes = saved;
+    }
+  });
+
+  // Building the fan art addresses from anything but the saved backdrop paths, or putting them on a film, turns this red.
+  await t.test('a show reply lists its saved TMDB pictures as saved-image addresses, empty without them', async () => {
+    const savedSeries = fake.sonarr.state.series;
+    fake.sonarr.state.series = [...savedSeries, seriesRecord({ id: 8, title: 'Pictured', tvdbId: 8080, tmdbId: 8081, path: '/tv/Pictured' })];
+    try {
+      const store = createTitleStore(database);
+      const withPictures = createLibraryRoutes(createLibrary(services, () => [], store, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, async (tmdbId) => (tmdbId === 8081 || tmdbId === 693134 ? ['/p1.jpg', '/p2.jpg'] : [])));
+      assert.deepEqual((await (await withPictures.request('/series/8')).json()).fanArtUrls, ['/api/images/tmdb/w1280/p1.jpg', '/api/images/tmdb/w1280/p2.jpg']);
+      assert.deepEqual((await (await withPictures.request('/series/7')).json()).fanArtUrls, []);
+      const film = await withPictures.request('/movie/9');
+      assert.equal(film.status, 200);
+      assert.equal('fanArtUrls' in await film.json(), false);
+      const without = createLibraryRoutes(createLibrary(services, () => [], store));
+      assert.deepEqual((await (await without.request('/series/8')).json()).fanArtUrls, []);
+    } finally {
+      fake.sonarr.state.series = savedSeries;
+    }
+  });
+
   // Writing to Plex for a title it does not hold, or for one Radarr no longer has, turns this red.
   await t.test('a title Plex does not hold, or the library no longer has, is not found and nothing is written', async () => {
     const saved = fake.radarr.state.movies;
@@ -4865,9 +4913,9 @@ test('a title page gets top cast, keywords and similar titles from TMDB, saved f
     for (let turn = 0; turn < 100 && !done(); turn += 1) await new Promise((resolve) => setImmediate(resolve));
   };
 
-  // Ignoring TMDB's cast order or the top-10 cap, dropping the library id match, or building the poster URL other than the saved-image route turns this red.
+  // Ignoring TMDB's cast order or the top-10 cap, dropping the library id match, or building the poster or cast photo URL other than the saved-image route turns this red.
   await t.test('fields map from a TMDB reply', async () => {
-    const cast = Array.from({ length: 12 }, (_, index) => ({ id: index + 1, name: `Actor ${index + 1}`, roles: [{ character: `Role ${index + 1}` }] }));
+    const cast = Array.from({ length: 12 }, (_, index) => ({ id: index + 1, name: `Actor ${index + 1}`, roles: [{ character: `Role ${index + 1}` }], ...(index === 0 ? { profile_path: '/actor1.jpg' } : {}) }));
     const recommendations = [
       { id: 438631, media_type: 'movie', title: 'Dune', release_date: '2021-09-15', poster_path: '/dune.jpg' },
       { id: 99, name: 'Untitled poster', first_air_date: '' },
@@ -4876,7 +4924,7 @@ test('a title page gets top cast, keywords and similar titles from TMDB, saved f
     ];
     respond = json({ id: 95396, name: 'Severance', external_ids: { tvdb_id: 371980 }, keywords: { results: [{ id: 1, name: 'office' }] }, aggregate_credits: { cast }, recommendations: { results: recommendations } });
     const show = await page('/tmdb/tv/95396');
-    assert.deepEqual(show.cast.slice(0, 2), [{ name: 'Actor 1', character: 'Role 1' }, { name: 'Actor 2', character: 'Role 2' }]);
+    assert.deepEqual(show.cast.slice(0, 2), [{ name: 'Actor 1', character: 'Role 1', photoUrl: '/api/images/tmdb/w185/actor1.jpg' }, { name: 'Actor 2', character: 'Role 2', photoUrl: null }]);
     assert.equal(show.cast.length, 10);
     assert.deepEqual(show.keywords, ['office']);
     assert.equal(show.similar.length, 20);
@@ -4953,6 +5001,26 @@ test('a title page gets top cast, keywords and similar titles from TMDB, saved f
     assert.deepEqual(first, { logoUrl: '/api/images/tmdb/w500/shared.png' });
     assert.deepEqual(second, first);
     assert.equal(titles.logoKnown('movie', 454545), true);
+  });
+
+  // Keeping a backdrop with language text on it, asking TMDB for anything but English and no-language pictures, dropping the 20 cap or TMDB's order, or answering a copy saved before pictures were kept with anything but an empty list turns this red.
+  await t.test('backdropPaths answers the saved show pictures, and empty for a copy saved without them', async () => {
+    const requested = [];
+    respond = (url) => {
+      requested.push([url.searchParams.get('append_to_response'), url.searchParams.get('include_image_language')]);
+      return json({ id: 515, name: 'Pictured show', external_ids: { tvdb_id: 5151 }, images: { backdrops: [{ file_path: '/text.jpg', iso_639_1: 'en' }, ...Array.from({ length: 25 }, (_, index) => ({ file_path: `/b${index}.jpg`, iso_639_1: null }))] } })();
+    };
+    assert.deepEqual(await titles.backdropPaths(515), []);
+    await settle(() => store.get({ type: 'tv', tmdbId: 515 }, 'tmdbDetails') !== undefined);
+    assert.match(requested[0][0], /(^|,)images(,|$)/);
+    assert.equal(requested[0][1], 'en,null');
+    const paths = await titles.backdropPaths(515);
+    assert.equal(paths.length, 20);
+    assert.deepEqual(paths.slice(0, 2), ['/b0.jpg', '/b1.jpg']);
+
+    store.put({ type: 'tv', tvdbId: 5252, tmdbId: 525 }, 'tmdbDetails', { id: 525, mediaType: 'tv', tvdbId: 5252, backdropPath: '/old.jpg' });
+    respond = () => { throw new TypeError('fetch failed'); };
+    assert.deepEqual(await titles.backdropPaths(525), []);
   });
 
   // Dropping the ids, reading TV keywords from the movie field, or answering a TMDB failure with anything but null turns this red.
@@ -5065,7 +5133,7 @@ test('the settings screen shows addresses, hides credentials, saves known keys a
   for (const secret of [...secrets, 'test-key']) assert.equal(text.includes(secret), false, secret);
   const { services } = JSON.parse(text);
   // Tracker accounts live with their trackers; listing the old Blutopia, PrivateHD or Beyond-HD sign-ins here turns this red.
-  assert.deepEqual(services.map((entry) => entry.service), ['sonarr', 'radarr', 'rtorrent', 'plex', 'jellyfin', 'tmdb', 'mdblist', 'trakt']);
+  assert.deepEqual(services.map((entry) => entry.service), ['sonarr', 'radarr', 'rtorrent', 'plex', 'jellyfin', 'tmdb', 'mdblist', 'trakt', 'fanart']);
   assert.deepEqual(services[0], { service: 'sonarr', serviceAddresses: { 'sonarr.url': 'http://127.0.0.1:65201' }, credentials: { 'sonarr.apiKey': true } });
   assert.deepEqual(services[2].credentials, { 'rtorrent.username': false, 'rtorrent.password': true });
   assert.deepEqual(services[3].credentials, { 'plex.token': false });
@@ -5075,6 +5143,8 @@ test('the settings screen shows addresses, hides credentials, saves known keys a
   assert.deepEqual(services[6], { service: 'mdblist', serviceAddresses: {}, credentials: { 'mdblist.apiKey': false } });
   // Asking for a Trakt address, which is fixed, turns this red.
   assert.deepEqual(services[7], { service: 'trakt', serviceAddresses: {}, credentials: { 'trakt.clientId': false } });
+  // Asking for a fanart.tv address, which is fixed, turns this red.
+  assert.deepEqual(services[8], { service: 'fanart', serviceAddresses: {}, credentials: { 'fanart.apiKey': false } });
 
   // Saving a blank credential over the stored one, or accepting a key no service reads, turns this red.
   const before = listSettingKeys(database);
@@ -5513,6 +5583,11 @@ test('the setup wizard reports each part, keeps the owner\'s choices and saves w
     assert.equal((await send('PUT', '/choices', { trackers: { wanted: true, skipped: false }, backup: { wanted: true, skipped: false } })).status, 400);
     setSetting(database, 'credentials', 'mdblist.apiKey', 'value');
     assert.equal((await status()).optional.metadata.status, 'done');
+
+    // Removing fanart.apiKey from metadataKeys in setup.ts turns this red.
+    const fanartOnly = await build();
+    setSetting(fanartOnly.database, 'credentials', 'fanart.apiKey', 'value');
+    assert.equal((await fanartOnly.status()).optional.metadata.status, 'done');
 
     // Dropping the metadata default that readChoices lays under choices saved before the posters and ratings step turns this red.
     const older = await build();
@@ -7268,7 +7343,7 @@ test('TMDB posters and backdrops are copied to our server on first request', asy
     return { app, clock, fetched, get, remote, rows, tmdb, images: join(directory, 'images') };
   };
 
-  // Fetching from TMDB on every request instead of serving the saved copy, not sharing one fetch between concurrent misses, or dropping w1280 from the allowed sizes turns this red.
+  // Fetching from TMDB on every request instead of serving the saved copy, not sharing one fetch between concurrent misses, or dropping w1280 or w185 from the allowed sizes turns this red.
   await t.test('the first request fetches from TMDB once and later requests serve the saved copy', async () => {
     const { app, fetched, get } = await setup();
     assert.equal((await app.request('/api/images/tmdb/w342/abc123.jpg')).status, 401);
@@ -7284,8 +7359,10 @@ test('TMDB posters and backdrops are copied to our server on first request', asy
     assert.equal((await get('/api/images/tmdb/w1920_and_h800_multi_faces/abc123.jpg')).status, 200);
     assert.equal(fetched.length, 2, 'each size is its own copy');
     assert.equal((await get('/api/images/tmdb/w1280/abc123.jpg')).status, 200);
-    assert.equal(fetched.length, 3, 'each size is its own copy');
+    assert.equal((await get('/api/images/tmdb/w185/abc123.jpg')).status, 200);
+    assert.equal(fetched.length, 4, 'each size is its own copy');
     assert.equal(fetched[2], 'https://image.tmdb.org/t/p/w1280/abc123.jpg');
+    assert.equal(fetched[3], 'https://image.tmdb.org/t/p/w185/abc123.jpg');
     // Leaving w500 out of the allowed sizes, so the TV Home title logo cannot load, turns this red.
     assert.equal((await get('/api/images/tmdb/w500/abc123.jpg')).status, 200);
   });
@@ -7295,7 +7372,7 @@ test('TMDB posters and backdrops are copied to our server on first request', asy
     const { fetched, get, rows } = await setup();
     for (const path of [
       '/api/images/tmdb/original/abc123.jpg',
-      '/api/images/tmdb/w185/abc123.jpg',
+      '/api/images/tmdb/w92/abc123.jpg',
       '/api/images/tmdb/w342/abc123.gif',
       '/api/images/tmdb/w342/abc_123.jpg',
       '/api/images/tmdb/w342/..%2F..%2Fmedia-manager.sqlite',
@@ -10068,6 +10145,17 @@ test('Trakt and fanart.tv backdrop lookups read their replies', async (t) => {
   assert.equal((await createFanart(keyless, replying(200, seasonal)).seasonBackgrounds(371980)).kind, 'not_configured');
   assert.deepEqual(await createFanart(database, replying(404, { status: 'error', 'error message': 'Not found' })).background('movie', 129), { kind: 'ok', value: null });
   assert.equal((await createFanart(database, replying(401, {})).background('movie', 129)).kind, 'rejected');
+
+  // Dropping check() from fanart.tv, treating its 404 as a failure, or sending the key anywhere but the api-key header turns this red.
+  assert.deepEqual(await createFanart(keyless, replying(200, {})).check(), { kind: 'not_configured' });
+  assert.deepEqual(await createFanart(database, replying(401, {})).check(), { kind: 'rejected' });
+  // Treating 403 as anything but rejected, or a 500 as anything but unreachable, in fanart.tv check() turns these red.
+  assert.deepEqual(await createFanart(database, replying(403, {})).check(), { kind: 'rejected' });
+  assert.deepEqual(await createFanart(database, replying(500, {})).check(), { kind: 'unreachable' });
+  assert.deepEqual(await createFanart(database, replying(200, {})).check(), { kind: 'ok', version: 'key accepted' });
+  assert.deepEqual(await createFanart(database, replying(404, {})).check(), { kind: 'ok', version: 'key accepted' });
+  assert.deepEqual(await createFanart(database, { fetch: async () => { throw new Error('offline'); } }).check(), { kind: 'unreachable' });
+  assert.deepEqual(sent.at(-1), { url: 'https://webservice.fanart.tv/v3/tv/371980', headers: { Accept: 'application/json', 'api-key': 'fanart-key' } });
 
   const { createSeasonHeroes } = await import(backdropsModuleUrl);
   const { createTitleStore } = await import(titleStoreModuleUrl);
@@ -13498,6 +13586,141 @@ test('title page Play follows Plex watch status', async (t) => {
   });
 });
 
+test('watch screens: episode state, season order, opening episode, button words and picture', async (t) => {
+  // model.ts imports library/watch.ts and title/playLine.ts at run time, so both imports are pointed at those files loaded the same way.
+  const { stripTypeScriptTypes } = await import('node:module');
+  const source = async (path) => stripTypeScriptTypes(await readFile(new URL(path, import.meta.url), 'utf8'));
+  const asUrl = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
+  const watchUrl = asUrl(await source('../src/client/library/watch.ts'));
+  const playLineUrl = asUrl((await source('../src/client/title/playLine.ts')).replace("'../library/watch'", JSON.stringify(watchUrl)));
+  const { episodeState, seasonOrder, seasonName, openingEpisode, episodeButton, episodeMeta, movieButton, unwatchedPicture, showRatings, movieRatings, castPhotoUrl,
+    episodesInOrder, mayTakeHero, seasonEpisode, descriptionHidden, movieWatched } = await import(
+    asUrl((await source('../src/client/watch/model.ts')).replace("'../library/watch'", JSON.stringify(watchUrl)).replace("'../title/playLine'", JSON.stringify(playLineUrl))));
+
+  const min = 60_000;
+  const now = new Date('2026-11-18T12:00:00Z');
+  const playable = (rest = {}) => ({ ratingKey: 'k', mediaIndex: 0, partId: 1, versions: [], viewOffsetMs: null, durationMs: 52 * min, viewCount: 0, lastViewedAt: null, ...rest });
+  const episode = (id, seasonNumber, episodeNumber, rest = {}) => ({ id, seasonNumber, episodeNumber, title: `Episode ${id}`, airDate: '2026-01-01T02:00:00Z', hasFile: true, runtime: 50, ...rest });
+  const show = (episodes, rest = {}) => ({ kind: 'ok', machineIdentifier: 'm', ratingKey: 'S', leafCount: 3, viewedLeafCount: 0, nextEpisode: null, episodes, ...rest });
+
+  // Reordering the checks (for example watched before partly, or on disk before aired), or comparing the air day instead of the
+  // air time (an episode airing later today would count as aired), or counting an episode with no air date that Plex can play
+  // as not aired, turns a row red.
+  await t.test('episode state, first match wins', () => {
+    const watch = show({ 1: playable(), 2: playable({ viewCount: 1 }), 3: playable({ viewOffsetMs: 21 * min, viewCount: 1 }), 5: playable() });
+    const rows = [
+      [episode(1, 1, 1), 'unwatched'], [episode(2, 1, 2), 'watched'], [episode(3, 1, 3), 'partly'],
+      [episode(4, 1, 4), 'not-on-disk'], [episode(4, 1, 4, { hasFile: false }), 'not-on-disk'],
+      [episode(5, 1, 5, { airDate: '2026-11-19T02:00:00Z' }), 'not-aired'], [episode(5, 1, 5, { airDate: null }), 'unwatched'],
+      [episode(4, 1, 4, { airDate: null }), 'not-aired'],
+      [episode(5, 1, 5, { airDate: '2026-11-18T20:00:00Z' }), 'not-aired'],
+      [episode(5, 1, 5, { airDate: '2026-11-18T11:00:00Z' }), 'unwatched'],
+    ];
+    for (const [row, state] of rows) assert.equal(episodeState(row, watch, now), state, JSON.stringify(row));
+  });
+
+  // Putting specials first, or naming season 0 anything but Specials, turns this red.
+  await t.test('season order and names', () => {
+    assert.deepEqual(seasonOrder([episode(1, 0, 1), episode(2, 2, 1), episode(3, 1, 1), episode(4, 2, 2)]), [1, 2, 0]);
+    assert.deepEqual([0, 3].map(seasonName), ['Specials', 'Season 3']);
+  });
+
+  // Letting Plex's next episode beat the address, or skipping the first-in-season-order fallback, turns a row red.
+  await t.test('opening episode: the address, then Plex next, then the first episode', () => {
+    const episodes = [episode(10, 0, 1), episode(11, 1, 1), episode(12, 1, 2)];
+    const watch = show({ 10: playable(), 11: playable(), 12: playable() }, { nextEpisode: { seasonNumber: 1, episodeNumber: 2 } });
+    assert.equal(openingEpisode(episodes, watch, '?season=0&episode=1')?.id, 10);
+    assert.equal(openingEpisode(episodes, watch, '?season=1')?.id, 12);
+    assert.equal(openingEpisode(episodes, watch, '?season=9&episode=9')?.id, 12);
+    assert.equal(openingEpisode(episodes, { kind: 'off' }, '')?.id, 11);
+  });
+
+  // Putting specials before season 1, or ordering a season's episodes by anything but their number, turns this red.
+  await t.test('episode order through all seasons', () => {
+    const ordered = episodesInOrder([episode(1, 2, 2), episode(2, 0, 1), episode(3, 1, 2), episode(4, 2, 1), episode(5, 1, 1)]);
+    assert.deepEqual(ordered.map((row) => row.id), [5, 3, 4, 1, 2]);
+  });
+
+  // Letting a dimmed episode (not aired or not on disk) take over the hero turns this red.
+  await t.test('which episodes may take over the hero', () => {
+    assert.deepEqual(['watched', 'partly', 'unwatched', 'not-on-disk', 'not-aired', undefined].map(mayTakeHero), [true, true, true, false, false, false]);
+  });
+
+  // Selecting a season's first episode when a later one is playable, or nothing when none is, turns a row red.
+  await t.test('which episode a season name selects', () => {
+    const episodes = [episode(1, 1, 1), episode(2, 2, 1), episode(3, 2, 2), episode(4, 3, 1)];
+    const states = new Map([[1, 'watched'], [2, 'not-on-disk'], [3, 'unwatched'], [4, 'not-aired']]);
+    assert.equal(seasonEpisode(episodes, states, 2)?.id, 3);
+    assert.equal(seasonEpisode(episodes, states, 3)?.id, 4);
+    assert.equal(seasonEpisode(episodes, states, 9), undefined);
+  });
+
+  // Showing a not-watched episode's summary before "Show description" is pressed, or hiding a watched or partly watched one, turns a row red.
+  await t.test('summary behind Show description', () => {
+    const rows = [['unwatched', false, true], ['not-on-disk', false, true], ['not-aired', false, true], ['unwatched', true, false], ['watched', false, false], ['partly', false, false]];
+    for (const [state, revealed, hidden] of rows) assert.equal(descriptionHidden(state, revealed), hidden, `${state} ${revealed}`);
+  });
+
+  // Counting a partly watched or never played film as watched, or a film Plex gave no answer for, turns a row red.
+  await t.test('when a film counts as watched', () => {
+    const film = (rest) => ({ kind: 'ok', machineIdentifier: 'm', ...playable(rest) });
+    assert.deepEqual([film({ viewCount: 1 }), film({ viewCount: 0 }), film({ viewCount: 1, viewOffsetMs: 21 * min }), { kind: 'off' }, null].map(movieWatched),
+      [true, false, false, false, false]);
+  });
+
+  // Changing the button wording, or offering Play from start when not partly watched, turns this red.
+  await t.test('button words', () => {
+    assert.deepEqual(episodeButton(episode(5, 2, 5), playable({ viewOffsetMs: 21 * min })), { label: 'Resume S2 E5 · 31 min left', resume: true });
+    assert.deepEqual(episodeButton(episode(1, 1, 1), playable()), { label: 'Play S1 E1', resume: false });
+    assert.deepEqual(movieButton({ kind: 'ok', machineIdentifier: 'm', ...playable({ viewOffsetMs: 21 * min }) }, 52), { label: 'Resume · 31 min left', resume: true });
+    assert.deepEqual(movieButton({ kind: 'ok', machineIdentifier: 'm', ...playable() }, 52), { label: 'Play', resume: false });
+    assert.equal(movieButton({ kind: 'off' }, 52), null);
+  });
+
+  // Counting the time left from the start, ignoring Sonarr's runtime when Plex has no length, or calling an episode Sonarr has a
+  // file for "Not downloaded", turns a row red.
+  await t.test('episode card second line', () => {
+    const rows = [
+      [episode(1, 1, 1), 'not-aired', undefined, 'Not aired yet'],
+      [episode(1, 1, 1, { hasFile: false }), 'not-on-disk', undefined, 'Not downloaded'],
+      [episode(1, 1, 1), 'not-on-disk', undefined, 'Not in Plex yet'],
+      [episode(1, 1, 1), 'partly', playable({ viewOffsetMs: 21 * min }), '31 min left'],
+      [episode(1, 1, 1), 'watched', playable({ viewCount: 1 }), '52 min'],
+      [episode(1, 1, 1, { runtime: 49 }), 'unwatched', playable({ durationMs: null }), '49 min'],
+      [episode(1, 1, 1, { runtime: null }), 'unwatched', playable({ durationMs: null }), ''],
+    ];
+    for (const [row, state, item, text] of rows) assert.equal(episodeMeta(row, state, item), text, state);
+  });
+
+  // Picking by anything but episode id modulo the list, or not falling back to the season's hero, turns this red.
+  await t.test('unwatched picture', () => {
+    assert.equal(unwatchedPicture({ id: 7 }, ['a', 'b', 'c'], 'hero'), 'b');
+    assert.equal(unwatchedPicture({ id: 7 }, [], 'hero'), 'hero');
+    assert.equal(unwatchedPicture({ id: 7 }, undefined, null), null);
+  });
+
+  // Handing the browser a TMDB address for a film's cast photo instead of our w185 copy, or rewriting an address that is not TMDB's, turns a row red.
+  await t.test('cast photo at display size', () => {
+    const rows = [
+      ['https://image.tmdb.org/t/p/original/abc.jpg', '/api/images/tmdb/w185/abc.jpg'],
+      ['https://image.tmdb.org/t/p/w500/abc.jpg', '/api/images/tmdb/w185/abc.jpg'],
+      ['/api/images/tmdb/w185/abc.jpg', '/api/images/tmdb/w185/abc.jpg'],
+      ['https://example.com/original/abc.jpg', 'https://example.com/original/abc.jpg'],
+      [null, null],
+    ];
+    for (const [url, expected] of rows) assert.equal(castPhotoUrl(url), expected, String(url));
+  });
+
+  // Changing a site's format (IMDb one decimal, percent signs, Metacritic bare) turns this red.
+  await t.test('ratings line entries', () => {
+    const rating = (value) => ({ value, votes: null });
+    assert.deepEqual(showRatings({ imdb: rating(8), rottenTomatoes: rating(91), rottenTomatoesAudience: null, metacritic: rating(77) }),
+      [{ site: 'imdb', text: '8.0' }, { site: 'rottenTomatoes', text: '91%' }, { site: 'metacritic', text: '77' }]);
+    assert.deepEqual(movieRatings({ imdb: rating(7.46), tmdb: rating(7.5), trakt: null, rottenTomatoes: rating(60), metacritic: null }),
+      [{ site: 'imdb', text: '7.5' }, { site: 'tmdb', text: '75%' }, { site: 'rottenTomatoes', text: '60%' }]);
+  });
+});
+
 test('title pages mark episodes and select ranges of episodes only', async (t) => {
   // The client modules are bundled by Vite, not compiled to dist, so they are loaded from source with Node's type stripping.
   const { stripTypeScriptTypes } = await import('node:module');
@@ -14358,7 +14581,7 @@ test('the settings screen sends only changed fields and ranks each service state
 
   // Showing an Address field for TMDB, MDBList or Trakt, or sending an address for one, turns this red: the server refuses any key it does not expect.
   await t.test('a service with a fixed address has no Address field and a save sends only its key', () => {
-    assert.deepEqual(services.filter((info) => info.addressPlaceholder === undefined).map((info) => info.name), ['tmdb', 'mdblist', 'trakt']);
+    assert.deepEqual(services.filter((info) => info.addressPlaceholder === undefined).map((info) => info.name), ['tmdb', 'mdblist', 'trakt', 'fanart']);
     const tmdb = { service: 'tmdb', serviceAddresses: {}, credentials: { 'tmdb.apiKey': false } };
     assert.deepEqual(changes('tmdb', tmdb, { address: 'https://api.themoviedb.org', secrets: { 'tmdb.apiKey': 'new' } }), { credentials: { 'tmdb.apiKey': 'new' } });
     assert.deepEqual(changes('trakt', undefined, { address: '', secrets: {} }), {});

@@ -207,7 +207,7 @@ if (database !== undefined) {
   const fanart = createFanart(database);
   const backdrops = createBackdrops({ database, store: titleStore, tmdbTitles, trakt, fanart });
   const logos = createLogos({ store: titleStore, tmdbTitles, plex });
-  const library = createLibrary(arr, (title) => listSecondVersionRows(openedDatabase, title), titleStore, mdblist, tmdbTitles.tvdbIdOf, backdrops, (title) => listTrackedHitAndRun(openedDatabase, title), tmdbTitles.chips, watchStatus, (subjects) => recordOwnerSearch(openedDatabase, subjects, Date.now()), logos, createSeasonHeroes({ store: titleStore, fanart }));
+  const library = createLibrary(arr, (title) => listSecondVersionRows(openedDatabase, title), titleStore, mdblist, tmdbTitles.tvdbIdOf, backdrops, (title) => listTrackedHitAndRun(openedDatabase, title), tmdbTitles.chips, watchStatus, (subjects) => recordOwnerSearch(openedDatabase, subjects, Date.now()), logos, createSeasonHeroes({ store: titleStore, fanart }), tmdbTitles.backdropPaths);
   const heroes = createHeroes({ database, store: titleStore, tmdbTitles, backdrops, logos, watchStatus });
   const add = createAdd(arr, titleStore, openedDatabase);
   const discover = createDiscover({ tmdb, trakt, store: titleStore, database });

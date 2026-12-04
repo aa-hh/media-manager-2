@@ -536,6 +536,8 @@ export const createLibrary = (
   onOwnerSearch: (subjects: Subject[]) => void = () => {},
   logoOf?: (type: 'tv' | 'movie', ids: { tmdbId: number | null; tvdbId: number | null }, ratingKey: string | null) => Promise<string | null>,
   seasonHeroes?: (ids: { tvdbId: number | null; tmdbId: number | null }) => Array<{ seasonNumber: number; url: string }>,
+  // The show's saved TMDB backdrops, answered at once: empty until TMDB's details are saved.
+  fanArtOf?: (tmdbId: number) => Promise<string[]>,
 ) => {
   const chips = (type: 'tv' | 'movie', record: Series | Movie): Promise<TmdbChips> => (
     chipsOf === undefined || record.tmdbId === null ? Promise.resolve(null) : chipsOf(type, record.tmdbId)
@@ -600,6 +602,16 @@ export const createLibrary = (
       return watchAction(service, id, (status, title) => status.markWatched(title, watched));
     },
 
+    // The episode must still be in Sonarr; an unknown one is not found like a title Plex does not hold.
+    async setEpisodeWatched(id: number, episodeId: number, watched: boolean) {
+      if (watchStatus === undefined) return { kind: 'off' as const };
+      const episodes = fromArr(await services.sonarr.episodes(id, { withFiles: true }));
+      if (episodes.kind !== 'ok') return episodes;
+      const episode = episodes.value.find((entry) => entry.id === episodeId);
+      if (episode === undefined) return { kind: 'not_found' as const };
+      return watchAction('sonarr', id, (status, title) => (title.service === 'sonarr' ? status.markEpisodeWatched(title.record, episode, watched) : Promise.resolve('not_found')));
+    },
+
     removeFromContinueWatching(service: Service, id: number) {
       return watchAction(service, id, (status, title) => status.removeFromContinueWatching(title));
     },
@@ -637,7 +649,7 @@ export const createLibrary = (
       return { titles: newestFirst(titles), services: { sonarr: sonarr.outcome, radarr: radarr.outcome }, watch: watched.watch };
     },
 
-    async series(id: number): Promise<Result<SeriesDetail & { secondVersions: SecondVersionRow[]; trackedHitAndRun: TrackedHitAndRun[]; watch: SeriesWatch; logoUrls: string[] }>> {
+    async series(id: number): Promise<Result<SeriesDetail & { secondVersions: SecondVersionRow[]; trackedHitAndRun: TrackedHitAndRun[]; watch: SeriesWatch; logoUrls: string[]; fanArtUrls: string[] }>> {
       const read = services.sonarr.series(id).then(fromArr);
       const [record, episodes, profiles, tags, backdrop, tmdbChips] = await Promise.all([
         read,
@@ -657,6 +669,7 @@ export const createLibrary = (
       const logoUrl = await logo('tv', record.value, watch);
       const showDetail = seriesDetail(record.value, { profiles, tags, episodes: episodes.value, owned: true, ratingsBySite, chips: tmdbChips });
       const seasonPictures = seasonHeroes?.({ tvdbId: record.value.tvdbId, tmdbId: record.value.tmdbId }) ?? [];
+      const fanArtUrls = fanArtOf === undefined || record.value.tmdbId === null ? [] : await fanArtOf(record.value.tmdbId);
       return {
         kind: 'ok',
         value: {
@@ -668,6 +681,7 @@ export const createLibrary = (
           logoUrls: logoUrls(watch, record.value),
           ...backdrop,
           logoUrl,
+          fanArtUrls: fanArtUrls.map((path) => `/api/images/tmdb/w1280/${path.replace(/^\//, '')}`),
           secondVersions: versionRows({ service: 'sonarr', seriesId: id }),
           trackedHitAndRun: trackedHitAndRun({ service: 'sonarr', seriesId: id }),
           watch,
@@ -986,6 +1000,24 @@ export const createLibraryRoutes = (library: Library) => {
     (body) => (isRecord(body) && Object.keys(body).length === 1 && typeof body.watched === 'boolean' ? body.watched : undefined),
     (service, id, watched) => library.setWatched(service, id, watched),
   );
+  // One episode of a Sonarr show; same body, verb and answers as the whole-title route.
+  routes.post('/sonarr/:id/episodes/:episodeId/watched', async (context) => {
+    const id = positiveInteger(Number(context.req.param('id')));
+    const episodeId = positiveInteger(Number(context.req.param('episodeId')));
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json(invalid, 400);
+    }
+    const watched = isRecord(body) && Object.keys(body).length === 1 && typeof body.watched === 'boolean' ? body.watched : undefined;
+    if (id === null || episodeId === null || watched === undefined) return context.json(invalid, 400);
+    const result = await library.setEpisodeWatched(id, episodeId, watched);
+    if (result.kind === 'ok') return context.body(null, 204);
+    if (result.kind === 'off') return context.json({ error: 'not_configured' }, 503);
+    if (result.kind === 'unavailable') return context.json({ error: 'plex_unavailable' }, 502);
+    return failure(context, result);
+  });
   watchRoute(
     '/:service/:id/continue-watching/remove',
     (body) => (isRecord(body) && Object.keys(body).length === 0 ? true : undefined),

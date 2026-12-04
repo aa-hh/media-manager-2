@@ -8,6 +8,7 @@ const LIST_TTL_MS = 5 * 60_000;
 const REFERENCE_TTL_MS = 24 * 60 * 60_000;
 // TMDB allows about 50 requests a second per address; a cold Discover load asks for a few hundred summaries at once.
 const MAX_IN_FLIGHT = 20;
+const MAX_BACKDROPS = 20;
 const DEFAULT_RETRY_AFTER_SECONDS = 2;
 const MAX_RETRY_AFTER_SECONDS = 10;
 
@@ -46,6 +47,7 @@ export type TmdbDetails = {
   posterPath: string | null;
   backdropPath: string | null;
   logoPath: string | null;
+  backdropPaths: string[];
   date: string | null;
   runtime: number | null;
   status: string | null;
@@ -120,6 +122,8 @@ const parseDetails = (body: unknown, mediaType: TmdbMediaType): TmdbDetails | un
     posterPath: text(body.poster_path),
     backdropPath: text(body.backdrop_path),
     logoPath: text(logo?.file_path),
+    // A show's pictures with no language text on them, in TMDB's order; films keep their one backdrop.
+    backdropPaths: mediaType === 'movie' ? [] : records(isRecord(body.images) ? body.images.backdrops : undefined).filter((image) => image.iso_639_1 === null || image.iso_639_1 === undefined).flatMap((image) => text(image.file_path) ?? []).slice(0, MAX_BACKDROPS),
     date: text(body.release_date) ?? text(body.first_air_date),
     runtime: number(body.runtime) ?? number(episodeRuntimes[0]),
     status: text(body.status),

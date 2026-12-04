@@ -28,10 +28,11 @@ export type SimilarTitle = {
 };
 // Movies get similar titles only: their cast and keywords come from Radarr.
 export type TmdbTitleData =
-  | { cast: Array<{ name: string; character: string | null }>; keywords: string[]; similar: SimilarTitle[] }
+  | { cast: Array<{ name: string; character: string | null; photoUrl: string | null }>; keywords: string[]; similar: SimilarTitle[] }
   | { similar: SimilarTitle[] };
 
 const posterUrl = (path: string | null | undefined) => (typeof path === 'string' && path !== '' ? `/api/images/tmdb/w342/${path.replace(/^\//, '')}` : null);
+const photoUrl = (path: string | null | undefined) => (typeof path === 'string' && path !== '' ? `/api/images/tmdb/w185/${path.replace(/^\//, '')}` : null);
 const yearOf = (date: string | null | undefined) => {
   const year = typeof date === 'string' ? Number.parseInt(date.slice(0, 4), 10) : Number.NaN;
   return Number.isNaN(year) ? null : year;
@@ -60,8 +61,8 @@ export const createTmdbTitles = (options: { database: DatabaseSync; tmdb: Tmdb; 
     const saved = store.get<Partial<TmdbDetails>>(type === 'movie' ? { type, tmdbId } : { type, tmdbId }, PART);
     if (saved !== undefined) {
       const title = titleOf(type, tmdbId, saved.value.tvdbId);
-      // A copy saved before logos were read has no logoPath key, so it is refetched like a stale one.
-      if (title !== undefined && (store.now() - saved.fetchedAt >= MAX_AGE_MS || !('logoPath' in saved.value))) {
+      // A copy saved before logos or backdrop lists were read lacks that key, so it is refetched like a stale one.
+      if (title !== undefined && (store.now() - saved.fetchedAt >= MAX_AGE_MS || !('logoPath' in saved.value) || !('backdropPaths' in saved.value))) {
         void store.fetch(title, PART, 0, load).catch(() => undefined);
       }
       return { kind: 'ok', value: saved.value };
@@ -107,7 +108,7 @@ export const createTmdbTitles = (options: { database: DatabaseSync; tmdb: Tmdb; 
       });
       if (type === 'movie') return { similar };
       return {
-        cast: (found?.cast ?? []).slice(0, MAX_CAST).map(({ name, character }) => ({ name, character })),
+        cast: (found?.cast ?? []).slice(0, MAX_CAST).map(({ name, character, profilePath }) => ({ name, character, photoUrl: photoUrl(profilePath) })),
         keywords: (found?.keywords ?? []).map((keyword) => keyword.name),
         similar,
       };
@@ -160,6 +161,13 @@ export const createTmdbTitles = (options: { database: DatabaseSync; tmdb: Tmdb; 
       const result = await details(type, tmdbId).catch(() => undefined);
       const path = result?.kind === 'ok' ? result.value.logoPath : null;
       return { logoUrl: path === null || path === undefined ? null : `/api/images/tmdb/w500/${path.replace(/^\//, '')}` };
+    },
+
+    // The show's saved TMDB backdrops at once, and the load starts in the background when none is saved; a copy saved before they were kept answers empty.
+    async backdropPaths(tmdbId: number): Promise<string[]> {
+      const saved = store.get<Partial<TmdbDetails>>({ type: 'tv', tmdbId }, PART);
+      void details('tv', tmdbId).catch(() => undefined);
+      return saved?.value.backdropPaths ?? [];
     },
 
     async airing(tmdbId: number): Promise<{ seasons: Array<{ seasonNumber: number; aired: number }> | null; nextAirDate: string | null }> {

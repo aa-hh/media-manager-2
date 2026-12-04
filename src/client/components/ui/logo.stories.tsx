@@ -58,6 +58,22 @@ export const Mdblist: Story = { args: { name: 'mdblist' } };
 
 export const Trakt: Story = { args: { name: 'trakt' } };
 
+export const Fanart: Story = { args: { name: 'fanart' } };
+
+export const Imdb: Story = { args: { name: 'imdb', className: 'h-7 w-9' } };
+
+// Rotten Tomatoes critics at 60% or above.
+export const RottenTomatoesFresh: Story = { args: { name: 'rotten-tomatoes-fresh' } };
+
+export const RottenTomatoesRotten: Story = { args: { name: 'rotten-tomatoes-rotten' } };
+
+// Rotten Tomatoes audience at 60% or above.
+export const RottenTomatoesAudienceUpright: Story = { args: { name: 'rotten-tomatoes-audience-upright' } };
+
+export const RottenTomatoesAudienceSpilled: Story = { args: { name: 'rotten-tomatoes-audience-spilled' } };
+
+export const Metacritic: Story = { args: { name: 'metacritic' } };
+
 // Beside a written name the logo takes alt="", as every row and button in the app does.
 export const BesideName: Story = {
   args: { alt: '' },
