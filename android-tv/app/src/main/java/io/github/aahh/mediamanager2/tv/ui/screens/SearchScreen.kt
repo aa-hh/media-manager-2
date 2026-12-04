@@ -86,6 +86,8 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
     val field = remember { FocusRequester() }
     val openedCard = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    // Set when a title page opens: the page stays composed while it fades out, so the focus effects must not run.
+    var leaving by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val groups = state.groups
     val cards = groups.cards
@@ -99,12 +101,13 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
     }
     // Back from a title page: focus goes to the card that was opened once the search brings it back.
     LaunchedEffect(cards, state.status) {
+        if (leaving) return@LaunchedEffect
         val key = openedKey ?: return@LaunchedEffect
         val index = cards.indexOfFirst { it.key == key }
         if (index >= 0) {
             list.scrollToItem(index)
             snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.key == key } }.first { it }
-            val focused = runCatching { openedCard.requestFocus() }.isSuccess
+            val focused = runCatching { openedCard.requestFocus() }.getOrDefault(false)
             openedKey = null
             if (!focused) runCatching { field.requestFocus() }
         } else if (state.status == SearchStatus.Done || state.status == SearchStatus.Failed || state.status == SearchStatus.Offline) {
@@ -115,6 +118,7 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
     // The focused card left the results: focus goes back to the field.
     val focusedKey = focusedCard?.key
     LaunchedEffect(cards) {
+        if (leaving) return@LaunchedEffect
         if (focusedKey != null && cards.none { it.key == focusedKey }) {
             focusedCard = null
             runCatching { field.requestFocus() }
@@ -128,6 +132,7 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
                 if (it.length <= BrowseApi.MAX_QUERY_LENGTH) {
                     text = it
                     runner.type(it)
+                    list.requestScrollToItem(0)
                 }
             },
             label = "Search",
@@ -195,6 +200,7 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
                                     val route = openRoute(card)
                                     if (route != null) {
                                         openedKey = result.key
+                                        leaving = true
                                         onNavigate(route)
                                     } else {
                                         adding = result
@@ -273,6 +279,7 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
             onAdded = { id ->
                 adding = null
                 openedKey = result.key
+                leaving = true
                 onNavigate(if (result.service == "sonarr") ShowRoute(id) else FilmRoute(id))
             },
             onDismiss = { adding = null },
