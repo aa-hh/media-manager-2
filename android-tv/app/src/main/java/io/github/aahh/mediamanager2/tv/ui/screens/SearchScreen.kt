@@ -124,6 +124,10 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
             runCatching { field.requestFocus() }
         }
     }
+    // New results while no card has focus: the row goes back to its start, since a keyed row otherwise holds its first visible card in place.
+    LaunchedEffect(cards) {
+        if (!leaving && openedKey == null && focusedCard == null) list.scrollToItem(0)
+    }
 
     Box(Modifier.fillMaxSize().background(Tokens.background)) {
         TvTextField(
