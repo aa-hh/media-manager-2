@@ -40,6 +40,8 @@ const tmdbModuleUrl = new URL('../dist/server/services/tmdb.js', import.meta.url
 const connectionModuleUrl = new URL('../dist/server/services/connection.js', import.meta.url).href;
 const logModuleUrl = new URL('../dist/server/log.js', import.meta.url).href;
 const traktModuleUrl = new URL('../dist/server/services/trakt.js', import.meta.url).href;
+const traktSignInModuleUrl = new URL('../dist/server/traktSignIn.js', import.meta.url).href;
+const watchlistModuleUrl = new URL('../dist/server/watchlist.js', import.meta.url).href;
 const fanartModuleUrl = new URL('../dist/server/services/fanart.js', import.meta.url).href;
 const clearCacheModuleUrl = new URL('../dist/server/clearCache.js', import.meta.url).href;
 const backdropsModuleUrl = new URL('../dist/server/backdrops.js', import.meta.url).href;
@@ -3754,6 +3756,100 @@ test('the Trakt check sends the Client ID only to Trakt and classifies each answ
     }
   });
 
+  const clientSecret = `trakt-secret-${process.pid}-distinctive`;
+  const tokenReply = { access_token: 'access-1', token_type: 'bearer', expires_in: 7776000, refresh_token: 'refresh-1', scope: 'public', created_at: 1800000000 };
+  const recording = (respond) => {
+    const calls = [];
+    const fetch = async (url, init) => {
+      calls.push({ url: new URL(String(url)), init, headers: new Headers(init.headers), body: init.body === undefined ? undefined : JSON.parse(init.body) });
+      return respond();
+    };
+    return { calls, fetch };
+  };
+  const onlyToTrakt = (calls) => {
+    for (const call of calls) {
+      assert.equal(call.url.origin, 'https://api.trakt.tv');
+      assert.equal(call.init.redirect, 'error');
+      for (const secret of [clientSecret, 'refresh-0', 'device-code-1', 'access-0']) assert.equal(call.url.href.includes(secret), false);
+    }
+  };
+
+  // Mapping a device-token answer to the wrong kind, asking Trakt without the Client Secret, or sending it to another host turns this red.
+  await t.test('deviceToken maps each Trakt answer to its kind', async () => {
+    const unset = recording(() => assert.fail('unexpected request'));
+    assert.equal((await createTrakt(database, { fetch: unset.fetch }).deviceToken('device-code-1')).kind, 'not_configured');
+    setSetting(database, 'credentials', 'trakt.clientSecret', clientSecret);
+    const rows = [
+      [() => responseJson(tokenReply), 'ok'],
+      [() => responseJson({ error: 'authorization_pending' }, 400), 'pending'],
+      [() => responseJson({}, 429), 'slow_down'],
+      [() => responseJson({}, 410), 'expired'],
+      [() => responseJson({}, 418), 'denied'],
+      [() => responseJson({}, 404), 'rejected'],
+      [() => responseJson({}, 409), 'rejected'],
+      [() => responseJson({}, 500), 'unreachable'],
+      [() => { throw new TypeError('fetch failed'); }, 'unreachable'],
+      [() => responseJson({ ...tokenReply, access_token: undefined }), 'unreachable'],
+      [() => responseJson({ ...tokenReply, expires_in: 0 }), 'unreachable'],
+    ];
+    const sent = [];
+    for (const [respond, kind] of rows) {
+      const { calls, fetch } = recording(respond);
+      const result = await createTrakt(database, { fetch }).deviceToken('device-code-1');
+      assert.equal(result.kind, kind, kind);
+      if (kind === 'ok') assert.deepEqual(result.value, { accessToken: 'access-1', refreshToken: 'refresh-1', expiresIn: 7776000 });
+      sent.push({ href: calls[0].url.href, method: calls[0].init.method, body: calls[0].body });
+      onlyToTrakt(calls);
+      assert.equal(JSON.stringify(result).includes(clientSecret), false);
+    }
+    assert.deepEqual(sent, rows.map(() => ({ href: 'https://api.trakt.tv/oauth/device/token', method: 'POST', body: { code: 'device-code-1', client_id: clientId, client_secret: clientSecret } })));
+  });
+
+  // Adding, dropping or renaming a refresh body field, or reading 400 or 401 as anything but rejected, turns this red.
+  await t.test('refreshTokens sends exactly the five body fields', async () => {
+    const { calls, fetch } = recording(() => responseJson({ ...tokenReply, access_token: 'access-2', refresh_token: 'refresh-2' }));
+    const result = await createTrakt(database, { fetch }).refreshTokens('refresh-0');
+    assert.deepEqual(result, { kind: 'ok', value: { accessToken: 'access-2', refreshToken: 'refresh-2', expiresIn: 7776000 } });
+    assert.equal(calls[0].url.href, 'https://api.trakt.tv/oauth/token');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.deepEqual(calls[0].body, { refresh_token: 'refresh-0', client_id: clientId, client_secret: clientSecret, redirect_uri: 'urn:ietf:wg:oauth:2.0:oob', grant_type: 'refresh_token' });
+    onlyToTrakt(calls);
+    for (const [status, kind] of [[400, 'rejected'], [401, 'rejected'], [403, 'unreachable'], [500, 'unreachable']]) {
+      const failed = await createTrakt(database, { fetch: async () => responseJson({ error: 'invalid_grant' }, status) }).refreshTokens('refresh-0');
+      assert.equal(failed.kind, kind, String(status));
+    }
+  });
+
+  // Dropping the bearer or Client ID header, misreading an id, or reading a signed-in 401 as rejected turns this red.
+  await t.test('watchlist sends the bearer and Client ID headers and reads tmdb, imdb and tvdb', async () => {
+    const { calls, fetch } = recording(() => responseJson(calls.at(-1).url.pathname.endsWith('/movies') ? [
+      { rank: 1, id: 101, listed_at: '2026-11-20T10:00:00.000Z', notes: null, type: 'movie', movie: { title: 'Arrival', year: 2016, ids: { trakt: 1, slug: 'arrival-2016', imdb: 'tt2543164', tmdb: 329865 } } },
+      { rank: 2, id: 102, listed_at: '2026-11-21T10:00:00.000Z', notes: null, type: 'episode', episode: { title: 'Half Loop', ids: { trakt: 9 } } },
+    ] : [
+      { rank: 1, id: 201, listed_at: '2026-11-22T10:00:00.000Z', notes: null, type: 'show', show: { title: 'Severance', year: 2022, ids: { trakt: 2, slug: 'severance', tvdb: 371980, imdb: 'tt11280740', tmdb: 95396 } } },
+    ]));
+    const trakt = createTrakt(database, { fetch });
+    assert.deepEqual(await trakt.watchlist('movie', 'access-0'), { kind: 'ok', value: [
+      { type: 'movie', tmdbId: 329865, imdbId: 'tt2543164', tvdbId: null, title: 'Arrival', year: 2016, listedAt: Date.parse('2026-11-20T10:00:00.000Z') },
+    ] });
+    assert.deepEqual(await trakt.watchlist('tv', 'access-0'), { kind: 'ok', value: [
+      { type: 'tv', tmdbId: 95396, imdbId: 'tt11280740', tvdbId: 371980, title: 'Severance', year: 2022, listedAt: Date.parse('2026-11-22T10:00:00.000Z') },
+    ] });
+    assert.deepEqual(calls.map((call) => call.url.href), ['https://api.trakt.tv/sync/watchlist/movies', 'https://api.trakt.tv/sync/watchlist/shows']);
+    for (const call of calls) {
+      assert.equal(call.headers.get('authorization'), 'Bearer access-0');
+      assert.equal(call.headers.get('trakt-api-key'), clientId);
+      assert.equal(call.headers.get('trakt-api-version'), '2');
+    }
+    onlyToTrakt(calls);
+    const account = await createTrakt(database, { fetch: async () => responseJson({ user: { username: 'owner', private: false } }) }).account('access-0');
+    assert.deepEqual(account, { kind: 'ok', value: { username: 'owner' } });
+    const expired = await createTrakt(database, { fetch: async () => responseJson({}, 401) }).watchlist('movie', 'access-0');
+    assert.equal(expired.kind, 'refused');
+    assert.equal(expired.status, 401);
+    assert.equal((await createTrakt(database, { fetch: async () => responseJson({}, 403) }).watchlist('movie', 'access-0')).kind, 'rejected');
+  });
+
   // Calling Trakt before a Client ID is saved turns this red.
   await t.test('list and genres send nothing without a Client ID', async () => {
     setSetting(database, 'credentials', 'trakt.clientId', '');
@@ -3761,6 +3857,289 @@ test('the Trakt check sends the Client ID only to Trakt and classifies each answ
     assert.equal((await trakt.list({ type: 'movie', kind: 'trending', limit: 5 })).kind, 'not_configured');
     assert.equal((await trakt.genres('movie')).kind, 'not_configured');
   });
+});
+
+// Polling Trakt more than once per interval, saving the tokens apart, losing the saved refresh token, sending two refreshes
+// for concurrent callers, or putting a token, the device code or the Client Secret in a reply turns this red.
+test('Trakt sign-in waits on a typed code, keeps the token fresh and never shows a secret', async () => {
+  const { applicationMigrations, migrateDatabase } = await import(databaseModuleUrl);
+  const { getSetting, setSetting } = await import(settingsModuleUrl);
+  const { createTrakt } = await import(traktModuleUrl);
+  const { createTraktSignIn, createTraktSignInRoutes } = await import(traktSignInModuleUrl);
+  const database = new DatabaseSync(':memory:');
+  migrateDatabase(database, applicationMigrations);
+  const clock = { value: 1_800_000_000_000 };
+  const clientSecret = `trakt-secret-${process.pid}-distinctive`;
+  const deviceCode = `device-code-${process.pid}-distinctive`;
+  const calls = [];
+  const answers = {};
+  const traktFetch = async (url, init) => {
+    const { origin, pathname } = new URL(String(url));
+    assert.equal(origin, 'https://api.trakt.tv');
+    calls.push(pathname);
+    return answers[pathname]();
+  };
+  const count = (pathname) => calls.filter((call) => call === pathname).length;
+  let changes = 0;
+  const trakt = createTrakt(database, { fetch: traktFetch, now: () => clock.value });
+  const traktSignIn = createTraktSignIn({ database, trakt, now: () => clock.value, onChange: () => { changes += 1; } });
+  // The app keeps its own clock, so moving Trakt's months ahead never expires the session.
+  const { app } = await makeApp({ database, api: createTraktSignInRoutes(traktSignIn) });
+  const { session } = await signIn(app);
+  const replies = [];
+  const send = async (method, cookie = session) => {
+    const response = await app.request('/api/trakt/sign-in', { method, headers: { ...jsonHeaders(), ...(cookie === null ? {} : { Cookie: cookie }) }, ...(method === 'POST' ? { body: '{}' } : {}) });
+    const text = await response.text();
+    replies.push(text);
+    return { status: response.status, body: text === '' ? null : JSON.parse(text) };
+  };
+  const saved = (key) => getSetting(database, 'credentials', key);
+  const tokens = (access, refresh, expiresIn = 7776000) => () => responseJson({ access_token: access, token_type: 'bearer', expires_in: expiresIn, refresh_token: refresh, scope: 'public', created_at: 1800000000 });
+  answers['/oauth/device/code'] = () => responseJson({ device_code: deviceCode, user_code: 'ABCD1234', verification_url: 'https://trakt.tv/activate', expires_in: 600, interval: 5 });
+  answers['/users/settings'] = () => responseJson({ user: { username: 'owner' } });
+  const waitingFor = (startedAt) => ({ state: 'code', userCode: 'ABCD1234', verificationUrl: 'https://trakt.tv/activate', expiresAt: startedAt + 600_000 });
+
+  // The three routes need a session.
+  for (const method of ['GET', 'POST', 'DELETE']) assert.equal((await send(method, null)).status, 401);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'signed_out' } });
+
+  // Without the Client ID and Client Secret no code is asked for; a refused or failed code request is a 502.
+  assert.deepEqual(await send('POST'), { status: 409, body: { error: 'not_configured' } });
+  setSetting(database, 'credentials', 'trakt.clientId', 'client-id-1');
+  assert.deepEqual(await send('POST'), { status: 409, body: { error: 'not_configured' } });
+  setSetting(database, 'credentials', 'trakt.clientSecret', clientSecret);
+  assert.equal(calls.length, 0);
+  const goodCode = answers['/oauth/device/code'];
+  answers['/oauth/device/code'] = () => responseJson({}, 403);
+  assert.deepEqual(await send('POST'), { status: 502, body: { error: 'rejected' } });
+  answers['/oauth/device/code'] = () => { throw new TypeError('fetch failed'); };
+  assert.deepEqual(await send('POST'), { status: 502, body: { error: 'unreachable' } });
+  answers['/oauth/device/code'] = goodCode;
+
+  // Each way a waiting code ends without approval reports failed with its reason; expiry asks Trakt nothing.
+  const failures = [
+    [600_000, () => assert.fail('unexpected poll'), 'expired'],
+    [5_000, () => responseJson({}, 418), 'denied'],
+    [5_000, () => responseJson({}, 404), 'rejected'],
+  ];
+  for (const [elapsed, answer, reason] of failures) {
+    answers['/oauth/device/token'] = answer;
+    assert.deepEqual(await send('POST'), { status: 200, body: waitingFor(clock.value) });
+    clock.value += elapsed;
+    assert.deepEqual(await send('GET'), { status: 200, body: { state: 'failed', reason } });
+  }
+  assert.equal(count('/oauth/device/token'), 2);
+
+  // Before the interval no poll; pending waits one interval, slow down two; approval saves the tokens and the username.
+  const startedAt = clock.value;
+  assert.deepEqual(await send('POST'), { status: 200, body: waitingFor(startedAt) });
+  clock.value += 4_999;
+  assert.deepEqual(await send('GET'), { status: 200, body: waitingFor(startedAt) });
+  assert.equal(count('/oauth/device/token'), 2);
+  answers['/oauth/device/token'] = () => responseJson({ error: 'authorization_pending' }, 400);
+  clock.value += 1;
+  assert.deepEqual(await send('GET'), { status: 200, body: waitingFor(startedAt) });
+  clock.value += 4_999;
+  await send('GET');
+  assert.equal(count('/oauth/device/token'), 3);
+  answers['/oauth/device/token'] = () => responseJson({}, 429);
+  clock.value += 1;
+  await send('GET');
+  clock.value += 5_000;
+  await send('GET');
+  assert.equal(count('/oauth/device/token'), 4);
+  // Two status reads at the same moment starting a poll each, instead of sharing one, turns this red.
+  answers['/oauth/device/token'] = () => responseJson({ error: 'authorization_pending' }, 400);
+  clock.value += 5_000;
+  assert.deepEqual(await Promise.all([traktSignIn.status(), traktSignIn.status()]), [waitingFor(startedAt), waitingFor(startedAt)]);
+  assert.equal(count('/oauth/device/token'), 5);
+  answers['/oauth/device/token'] = tokens('access-1', 'refresh-1');
+  clock.value += 5_000;
+  // A status read that skips waiting for a poll still looking up the account turns this red.
+  let releaseAccount;
+  answers['/users/settings'] = () => new Promise((resolve) => { releaseAccount = () => resolve(responseJson({ user: { username: 'owner' } })); });
+  const first = traktSignIn.status();
+  for (let turn = 0; releaseAccount === undefined; turn += 1) {
+    if (turn === 1000) assert.fail('the account lookup never started');
+    await new Promise(setImmediate);
+  }
+  const second = traktSignIn.status();
+  releaseAccount();
+  assert.deepEqual(await first, { state: 'connected', username: 'owner' });
+  assert.deepEqual(await second, { state: 'connected', username: 'owner' });
+  answers['/users/settings'] = () => responseJson({ user: { username: 'owner' } });
+  assert.equal(count('/oauth/device/token'), 6);
+  assert.deepEqual([saved('trakt.accessToken'), saved('trakt.refreshToken'), saved('trakt.tokenExpiresAt'), saved('trakt.username')], ['access-1', 'refresh-1', String(clock.value + 7776000 * 1000), 'owner']);
+  assert.equal(changes, 1);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'connected', username: 'owner' } });
+
+  // A token more than 60 minutes from expiry is used as saved; within 60 minutes one shared refresh replaces both tokens.
+  const expiresAt = Number(saved('trakt.tokenExpiresAt'));
+  answers['/oauth/token'] = tokens('access-2', 'refresh-2', 86400);
+  clock.value = expiresAt - 60 * 60_000 - 1;
+  assert.equal(await traktSignIn.accessToken(), 'access-1');
+  assert.equal(count('/oauth/token'), 0);
+  clock.value += 1;
+  assert.deepEqual(await Promise.all([traktSignIn.accessToken(), traktSignIn.accessToken()]), ['access-2', 'access-2']);
+  assert.equal(count('/oauth/token'), 1);
+  assert.deepEqual([saved('trakt.accessToken'), saved('trakt.refreshToken'), saved('trakt.tokenExpiresAt')], ['access-2', 'refresh-2', String(clock.value + 86400 * 1000)]);
+
+  // An unreachable refresh keeps everything: the saved token until it expires, then nothing.
+  answers['/oauth/token'] = () => responseJson({}, 503);
+  assert.equal(await traktSignIn.accessToken(true), 'access-2');
+  clock.value = Number(saved('trakt.tokenExpiresAt'));
+  assert.equal(await traktSignIn.accessToken(), undefined);
+  assert.deepEqual([saved('trakt.accessToken'), saved('trakt.refreshToken')], ['access-2', 'refresh-2']);
+  assert.equal(changes, 1);
+
+  // A refused refresh deletes all four saved values and reports why.
+  answers['/oauth/token'] = () => responseJson({ error: 'invalid_grant' }, 401);
+  assert.equal(await traktSignIn.accessToken(true), undefined);
+  assert.deepEqual(['trakt.accessToken', 'trakt.refreshToken', 'trakt.tokenExpiresAt', 'trakt.username'].map(saved), [undefined, undefined, undefined, undefined]);
+  assert.equal(changes, 2);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'failed', reason: 'refresh_refused' } });
+
+  // Disconnect deletes the saved values without asking Trakt.
+  answers['/oauth/device/token'] = tokens('access-3', 'refresh-3');
+  await send('POST');
+  clock.value += 5_000;
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'connected', username: 'owner' } });
+  const before = calls.length;
+  assert.deepEqual(await send('DELETE'), { status: 204, body: null });
+  assert.equal(calls.length, before);
+  assert.deepEqual(['trakt.accessToken', 'trakt.refreshToken', 'trakt.tokenExpiresAt', 'trakt.username'].map(saved), [undefined, undefined, undefined, undefined]);
+  assert.equal(changes, 4);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'signed_out' } });
+
+  for (const reply of replies) {
+    for (const secret of [clientSecret, deviceCode, 'access-1', 'refresh-1', 'access-2', 'refresh-2', 'access-3', 'refresh-3']) assert.equal(reply.includes(secret), false, reply);
+  }
+});
+
+// Listing a title that is missing, has no file, is unmatched in Plex or was started, dropping saved rows on a failed
+// refresh, or retrying a 401 without one forced token refresh turns this red.
+test('the watchlist lists only unstarted library titles Plex matched and keeps its copy through Trakt failures', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { setSetting } = await import(settingsModuleUrl);
+  const { createLibrary } = await import(libraryModuleUrl);
+  const { createTitleStore } = await import(titleStoreModuleUrl);
+  const { createPlex } = await import(plexModuleUrl);
+  const { createWatchStatus } = await import(watchStatusModuleUrl);
+  const { createTrakt } = await import(traktModuleUrl);
+  const { createTraktSignIn } = await import(traktSignInModuleUrl);
+  const { createWatchlist, createWatchlistRoutes } = await import(watchlistModuleUrl);
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-watchlist-'));
+  const database = openDatabase(join(root, 'media-manager.sqlite'));
+  t.after(async () => {
+    database.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const { fake, ...services } = connectArr(database);
+  setSetting(database, 'serviceAddresses', 'plex.url', 'http://plex.test');
+  setSetting(database, 'credentials', 'plex.token', 'plex-token');
+  setSetting(database, 'credentials', 'trakt.clientId', 'client-id-1');
+  setSetting(database, 'credentials', 'trakt.clientSecret', 'client-secret-1');
+  const clock = { value: 1_800_000_000_000 };
+  setSetting(database, 'credentials', 'trakt.accessToken', 'access-1');
+  setSetting(database, 'credentials', 'trakt.refreshToken', 'refresh-1');
+  setSetting(database, 'credentials', 'trakt.tokenExpiresAt', String(clock.value + 30 * 86_400_000));
+
+  const film = (tmdb, listedAt) => ({ listed_at: listedAt, type: 'movie', movie: { title: `Film ${tmdb}`, year: 2024, ids: { trakt: tmdb, tmdb, imdb: `tt${tmdb}` } } });
+  const show = (tmdb, tvdb, listedAt) => ({ listed_at: listedAt, type: 'show', show: { title: `Show ${tmdb}`, year: 2024, ids: { trakt: tmdb, tmdb, tvdb } } });
+  const plexFilm = (tmdb, extra = {}) => ({ ratingKey: `m${tmdb}`, type: 'movie', Guid: [{ id: `tmdb://${tmdb}` }], ...extra });
+  const plexShow = (tvdb, viewedLeafCount) => ({ ratingKey: `s${tvdb}`, type: 'show', Guid: [{ id: `tvdb://${tvdb}` }], leafCount: 8, viewedLeafCount });
+  // Each row: what it covers, its Trakt watchlist entry, its Radarr or Sonarr record, its Plex item, and the entry it lists.
+  const rows = [
+    ['film with a file, matched, unplayed', film(1001, '2026-11-01T00:00:00.000Z'), movieRecord({ id: 1, tmdbId: 1001, hasFile: true }), plexFilm(1001), { service: 'radarr', id: 1, sources: ['trakt'] }],
+    ['film not in the library', film(1002, '2026-11-02T00:00:00.000Z'), null, plexFilm(1002), null],
+    ['film without a file', film(1003, '2026-11-03T00:00:00.000Z'), movieRecord({ id: 3, tmdbId: 1003, hasFile: false }), plexFilm(1003), null],
+    ['film Plex did not match', film(1004, '2026-11-04T00:00:00.000Z'), movieRecord({ id: 4, tmdbId: 1004, hasFile: true }), null, null],
+    ['film with a play', film(1005, '2026-11-05T00:00:00.000Z'), movieRecord({ id: 5, tmdbId: 1005, hasFile: true }), plexFilm(1005, { viewCount: 1 }), null],
+    ['film with a resume point', film(1006, '2026-11-06T00:00:00.000Z'), movieRecord({ id: 6, tmdbId: 1006, hasFile: true }), plexFilm(1006, { viewOffset: 60_000, duration: 6_000_000 }), null],
+    ['show with files, matched, nothing watched', show(2001, 3001, '2026-11-07T00:00:00.000Z'), seriesRecord({ id: 11, tmdbId: 2001, tvdbId: 3001, statistics: { episodeFileCount: 4 } }), plexShow(3001, 0), { service: 'sonarr', id: 11, sources: ['trakt'] }],
+    ['show with one watched episode', show(2002, 3002, '2026-11-08T00:00:00.000Z'), seriesRecord({ id: 12, tmdbId: 2002, tvdbId: 3002, statistics: { episodeFileCount: 4 } }), plexShow(3002, 1), null],
+  ];
+  fake.radarr.state.movies = rows.flatMap(([, entry, record]) => (record !== null && entry.type === 'movie' ? [record] : []));
+  fake.sonarr.state.series = rows.flatMap(([, entry, record]) => (record !== null && entry.type === 'show' ? [record] : []));
+  const plexFilms = rows.flatMap(([, entry, , item]) => (item !== null && entry.type === 'movie' ? [item] : []));
+  const plexShows = rows.flatMap(([, entry, , item]) => (item !== null && entry.type === 'show' ? [item] : []));
+  const plexFetch = async (url) => {
+    const { pathname, searchParams } = new URL(String(url));
+    const answers = {
+      '/': { machineIdentifier: 'plex-machine-1', version: '1.41.0' },
+      '/library/sections': { Directory: [{ key: '1', type: 'movie' }, { key: '2', type: 'show' }] },
+      '/library/sections/1/all': { Metadata: plexFilms },
+      '/library/sections/2/all': { Metadata: searchParams.get('type') === '2' ? plexShows : [] },
+      '/hubs/continueWatching/items': { Metadata: [] },
+    };
+    const body = answers[pathname];
+    return body === undefined ? new Response('', { status: 404 }) : new Response(JSON.stringify({ MediaContainer: body }), { status: 200 });
+  };
+  let plexOn = true;
+  const watchStatus = createWatchStatus({ plex: createPlex(database, { fetch: plexFetch }), enabled: () => plexOn, now: () => clock.value, sleep: () => new Promise(() => {}), events: { publish: () => {} }, webhookUrl: () => undefined });
+  const library = createLibrary(services, () => [], createTitleStore(database), undefined, undefined, undefined, undefined, undefined, watchStatus);
+
+  const traktCalls = [];
+  const traktAnswers = {
+    '/sync/watchlist/movies': () => responseJson(rows.flatMap(([, entry]) => (entry.type === 'movie' ? [entry] : []))),
+    '/sync/watchlist/shows': () => responseJson(rows.flatMap(([, entry]) => (entry.type === 'show' ? [entry] : []))),
+    '/oauth/token': () => responseJson({ access_token: 'access-2', token_type: 'bearer', expires_in: 7776000, refresh_token: 'refresh-2', scope: 'public', created_at: 1800000000 }),
+  };
+  const trakt = createTrakt(database, { now: () => clock.value, fetch: async (url, init) => {
+    const { pathname } = new URL(String(url));
+    traktCalls.push(`${pathname} ${new Headers(init.headers).get('authorization') ?? ''}`.trim());
+    return traktAnswers[pathname]();
+  } });
+  const traktSignIn = createTraktSignIn({ database, trakt, now: () => clock.value, onChange: () => {} });
+  const watchlist = createWatchlist({ database, trakt, signIn: traktSignIn, titles: () => library.titles() });
+  const routes = createWatchlistRoutes(watchlist);
+  const list = async () => (await routes.request('/watchlist')).json();
+  const listed = rows.flatMap(([, , , , entry]) => (entry === null ? [] : [entry])).reverse();
+  const savedRows = () => database.prepare("SELECT COUNT(*) AS count FROM watchlist_items WHERE source = 'trakt'").get().count;
+
+  await watchlist.refresh();
+  assert.deepEqual(await list(), { items: listed, trakt: 'ok' });
+  assert.equal(savedRows(), rows.length);
+
+  plexOn = false;
+  assert.deepEqual(await list(), { items: [], trakt: 'ok' });
+  plexOn = true;
+
+  // A failed refresh keeps the earlier rows and reports failed.
+  traktAnswers['/sync/watchlist/movies'] = () => responseJson({}, 500);
+  await watchlist.refresh();
+  assert.deepEqual(await list(), { items: listed, trakt: 'failed' });
+  assert.equal(savedRows(), rows.length);
+
+  // A 401 leads to one forced token refresh and one retry of both lists with the new token.
+  let expired = true;
+  traktAnswers['/sync/watchlist/movies'] = () => {
+    if (!expired) return responseJson([rows[0][1]]);
+    expired = false;
+    return responseJson({}, 401);
+  };
+  traktCalls.length = 0;
+  await watchlist.refresh();
+  assert.deepEqual(traktCalls, [
+    '/sync/watchlist/movies Bearer access-1',
+    '/sync/watchlist/shows Bearer access-1',
+    '/oauth/token',
+    '/sync/watchlist/movies Bearer access-2',
+    '/sync/watchlist/shows Bearer access-2',
+  ]);
+  assert.deepEqual(await list(), { items: [listed[0], listed[1]], trakt: 'ok' });
+
+  // Disconnecting then refreshing empties the saved copy.
+  traktAnswers['/sync/watchlist/movies'] = () => responseJson({}, 500);
+  await watchlist.refresh();
+  assert.equal((await list()).trakt, 'failed');
+  traktSignIn.disconnect();
+  await watchlist.refresh();
+  assert.deepEqual(await list(), { items: [], trakt: 'signed_out' });
+  assert.equal(savedRows(), 0);
+  // A signed-out refresh that leaves the earlier failure marked turns this red: signing in again reports failed before any refresh.
+  setSetting(database, 'credentials', 'trakt.refreshToken', 'refresh-3');
+  assert.equal((await list()).trakt, 'ok');
 });
 
 test('MDBList ratings fill the show page by site, are saved for a week and never fail the page', async (t) => {
@@ -5142,7 +5521,7 @@ test('the settings screen shows addresses, hides credentials, saves known keys a
   // Asking for an MDBList address, which is fixed, turns this red.
   assert.deepEqual(services[6], { service: 'mdblist', serviceAddresses: {}, credentials: { 'mdblist.apiKey': false } });
   // Asking for a Trakt address, which is fixed, turns this red.
-  assert.deepEqual(services[7], { service: 'trakt', serviceAddresses: {}, credentials: { 'trakt.clientId': false } });
+  assert.deepEqual(services[7], { service: 'trakt', serviceAddresses: {}, credentials: { 'trakt.clientId': false, 'trakt.clientSecret': false } });
   // Asking for a fanart.tv address, which is fixed, turns this red.
   assert.deepEqual(services[8], { service: 'fanart', serviceAddresses: {}, credentials: { 'fanart.apiKey': false } });
 
@@ -7205,6 +7584,127 @@ test('title details, episodes and images are cached from Sonarr and Radarr and k
     const names = database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(({ name }) => name);
     for (const name of ['titles', 'episodes', 'title_images']) assert.ok(names.includes(name), name);
   });
+
+  const searchIndexUrl = new URL('../dist/server/searchIndex.js', import.meta.url).href;
+  const withSearchIds = (fake) => {
+    fake.sonarr.state.series[0].tvdbId = 101;
+    fake.sonarr.state.series[1].tvdbId = 102;
+    fake.radarr.state.movies[0].tmdbId = 207;
+    fake.radarr.state.movies[1].tmdbId = 208;
+  };
+  const searchKeys = (findCandidates, database, text) => findCandidates(database, text).map(({ key }) => key).sort();
+
+  // Not indexing in upsertTitle, keeping a renamed title's old names, or leaving index rows after deleteTitle turns this red.
+  await t.test('the search index follows titles as they are written, renamed and deleted', async () => {
+    const { findCandidates } = await import(searchIndexUrl);
+    const { cache, clock, database, fake } = setup();
+    withSearchIds(fake);
+    await cache.reconcile();
+    const keys = (text) => searchKeys(findCandidates, database, text);
+    assert.deepEqual(keys('and'), ['tvdb:101']);
+    assert.deepEqual(keys('sev'), ['tvdb:102']);
+    assert.deepEqual(keys('du'), ['tmdb:207']);
+    assert.deepEqual(keys('arr'), ['tmdb:208']);
+    const [andor] = findCandidates(database, 'andor');
+    assert.deepEqual([andor.owned, andor.type, andor.service, andor.libraryId, andor.sortTitle], [true, 'tv', 'sonarr', 1, 'andor']);
+
+    fake.sonarr.state.series[0].title = 'Cassian';
+    clock.value += 60_000;
+    await cache.reconcile();
+    // 'cass' is a word prefix; 'ssian' and 'ndor' sit inside a word, so only the trigram query can find them.
+    assert.deepEqual(keys('cass'), ['tvdb:101']);
+    assert.deepEqual(keys('ssian'), ['tvdb:101']);
+    assert.deepEqual(keys('andor'), []);
+    assert.deepEqual(keys('ndor'), []);
+
+    fake.sonarr.state.series = fake.sonarr.state.series.filter((item) => item.id !== 2);
+    clock.value += 60_000;
+    await cache.reconcile();
+    assert.deepEqual(keys('sev'), []);
+    assert.equal(database.prepare("SELECT count(*) AS n FROM search_titles WHERE service = 'sonarr' AND library_id = 2").get().n, 0);
+    assert.equal(database.prepare("SELECT count(*) AS n FROM search_names WHERE title_key = 'tvdb:102'").get().n, 0);
+  });
+
+  // Skipping the startup rebuild of an empty index, rebuilding when nothing changed, or ignoring a changed index version turns this red.
+  await t.test('the search index is rebuilt at startup only when it is empty or out of date', async () => {
+    const { findCandidates, rebuildSearchIndexIfNeeded } = await import(searchIndexUrl);
+    const { setPreference } = await import(preferencesModuleUrl);
+    const { cache, database, fake } = setup();
+    withSearchIds(fake);
+    await cache.reconcile();
+    const keys = (text) => searchKeys(findCandidates, database, text);
+    const nameIds = () => database.prepare('SELECT id FROM search_names ORDER BY id').all().map(({ id }) => id);
+    database.exec('DELETE FROM search_names; DELETE FROM search_titles;');
+    assert.deepEqual(keys('and'), []);
+    rebuildSearchIndexIfNeeded(database);
+    assert.deepEqual([keys('and'), keys('sev'), keys('du'), keys('arr')], [['tvdb:101'], ['tvdb:102'], ['tmdb:207'], ['tmdb:208']]);
+
+    // A rebuild empties search_names, so SQLite hands out the same ids again; the connection's write count tells the calls apart.
+    const writes = () => database.prepare('SELECT total_changes() AS n').get().n;
+    const before = nameIds();
+    assert.ok(before.length > 0);
+    const writesBefore = writes();
+    rebuildSearchIndexIfNeeded(database);
+    assert.deepEqual(nameIds(), before);
+    assert.equal(writes(), writesBefore);
+
+    setPreference(database, 'search.indexVersion', 'older');
+    const writesBeforeRebuild = writes();
+    rebuildSearchIndexIfNeeded(database);
+    assert.ok(writes() > writesBeforeRebuild);
+    assert.deepEqual(keys('and'), ['tvdb:101']);
+  });
+
+  // Letting the index migration touch the titles table, or filling the search tables in the migration itself, turns this red.
+  await t.test('the search index migration keeps titles and leaves the index to the startup rebuild', async () => {
+    const { migrateDatabase } = await import(databaseModuleUrl);
+    const { findCandidates, rebuildSearchIndexIfNeeded } = await import(searchIndexUrl);
+    const searchTables = applicationMigrations.findIndex((migration) => migration.includes('CREATE TABLE search_titles'));
+    assert.ok(searchTables > 0);
+    const database = new DatabaseSync(':memory:');
+    t.after(() => database.close());
+    migrateDatabase(database, applicationMigrations.slice(0, searchTables));
+    database.prepare('INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run('radarr', 9, 'Amélie', 2001, JSON.stringify({ id: 9, title: 'Amélie', year: 2001, tmdbId: 194 }), 'print', 5);
+    migrateDatabase(database, applicationMigrations);
+    const count = (table) => database.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
+    assert.deepEqual([count('titles'), count('search_titles'), count('search_names')], [1, 0, 0]);
+    rebuildSearchIndexIfNeeded(database);
+    assert.deepEqual(searchKeys(findCandidates, database, 'ame'), ['tmdb:194']);
+  });
+});
+
+// Changing how accents, "&" or punctuation are cleaned, turning "I" into "1", or dropping a name's digit, article-free or
+// space-free form or its weight turns this red.
+test('search text is cleaned the same way for names and typed text', async () => {
+  const { cleanSearchText, searchInputs } = await import(new URL('../dist/server/searchIndex.js', import.meta.url).href);
+  // Each row: typed text and its cleaned form, or a record with names that must be present (with weight) or absent.
+  const cases = [
+    { text: 'Amélie', cleaned: 'amelie' },
+    { text: 'Spider-Man: No Way Home', cleaned: 'spider man no way home' },
+    { text: 'Fast & Furious', cleaned: 'fast and furious' },
+    { service: 'radarr', record: { title: 'Rocky II' }, present: { 'rocky ii': 1, 'rocky 2': 1, rockyii: 1, rocky2: 1 }, absent: [] },
+    { service: 'radarr', record: { title: 'I, Robot' }, present: { 'i robot': 1 }, absent: ['1 robot'] },
+    { service: 'sonarr', record: { title: 'The Office' }, present: { 'the office': 1, office: 1, theoffice: 1 }, absent: [] },
+    // Reading the Roman numeral table's inherited properties, so "constructor" becomes Object's source text, turns this row red.
+    { service: 'radarr', record: { title: 'The Constructor' }, present: { 'the constructor': 1 }, absent: [], noneContain: 'function' },
+    {
+      service: 'radarr',
+      record: { title: 'Amélie', originalTitle: 'Le Fabuleux Destin d\'Amélie Poulain', alternateTitles: ['Amelie from Montmartre'] },
+      present: { amelie: 1, 'le fabuleux destin d amelie poulain': 0.9, 'fabuleux destin d amelie poulain': 0.9, 'amelie from montmartre': 0.7 },
+      absent: [],
+    },
+  ];
+  for (const row of cases) {
+    if (row.text !== undefined) {
+      assert.equal(cleanSearchText(row.text), row.cleaned, row.text);
+      continue;
+    }
+    const names = new Map(searchInputs(row.service, row.record).names.map(({ name, weight }) => [name, weight]));
+    for (const [name, weight] of Object.entries(row.present)) assert.equal(names.get(name), weight, `${row.record.title}: ${name}`);
+    for (const name of row.absent) assert.equal(names.has(name), false, `${row.record.title}: ${name}`);
+    if (row.noneContain !== undefined) assert.deepEqual([...names.keys()].filter((name) => name.includes(row.noneContain)), [], row.record.title);
+  }
 });
 
 // Sending the Plex token to the page, fetching the collage again while the list is unchanged, keeping an old picture after
@@ -9536,6 +10036,102 @@ test('operator command stores settings from stdin and checks connections without
   assert.equal(relisted.stdout.split('\n').includes('credentials plex.token'), false);
 });
 
+// Sorting owned titles above titles that match more typed words, dropping the typo allowance or granting it under four letters, ignoring a name's weight or a release date, or keeping an unexplained title that has no service position breaks search ranking.
+test('search ranking orders by words matched, then owned, then score', async () => {
+  const { rankSearch } = await import(new URL('../dist/server/searchRanking.js', import.meta.url).href);
+  const day = 24 * 60 * 60 * 1000;
+  const now = Date.parse('2026-12-04T00:00:00Z');
+  const title = (key, names, more = {}) => ({
+    key,
+    owned: false,
+    sortTitle: names[0],
+    names: names.map((name) => ({ name, weight: 1 })),
+    votes: null,
+    releasedAt: null,
+    nextReleaseAt: null,
+    ...more,
+  });
+  const theOffice = (more = {}) => title('tvdb:1', ['the office', 'office', 'theoffice'], { owned: true, sortTitle: 'office', ...more });
+  const cases = [
+    {
+      text: 'war',
+      candidates: [
+        title('tmdb:4', ['war games'], { votes: 500 }),
+        title('tmdb:3', ['war horse'], { votes: 190000 }),
+        title('tmdb:2', ['war'], { votes: 90000 }),
+        title('tmdb:1', ['star wars'], { owned: true, votes: 1400000 }),
+      ],
+      order: ['tmdb:1', 'tmdb:2', 'tmdb:3', 'tmdb:4'],
+      scores: [2.32, 4.60, 3.28, 3.16],
+    },
+    {
+      text: 'dune',
+      candidates: [title('tmdb:2', ['dune']), title('tmdb:1', ['dunkirk'], { owned: true })],
+      order: ['tmdb:1', 'tmdb:2'],
+      levels: [0, 4],
+    },
+    {
+      text: 'ofice spce',
+      candidates: [theOffice(), title('tmdb:2', ['office space'])],
+      order: ['tmdb:2', 'tvdb:1'],
+      shares: [1, 0.5],
+    },
+    { text: 'offcie', candidates: [theOffice()], order: ['tvdb:1'], shares: [1] },
+    // Goes red if matches() compares a partly typed word only with the name word cut to the typed length, so a dropped letter mid-word fails.
+    { text: 'ofic', candidates: [theOffice()], order: ['tvdb:1'], shares: [1] },
+    { text: 'brekin', candidates: [title('tvdb:1', ['breaking bad'])], order: ['tvdb:1'], shares: [1] },
+    { text: 'wat', candidates: [title('tmdb:1', ['war'])], order: [] },
+    {
+      text: 'brea',
+      candidates: [title('tvdb:3', ['umbrella']), title('tvdb:2', ['daybreak']), title('tvdb:1', ['breaking bad'])],
+      order: ['tvdb:1', 'tvdb:2'],
+      shares: [1, 0],
+      levels: [3, 1],
+    },
+    {
+      text: 'brea',
+      candidates: [title('tvdb:3', ['umbrella'], { position: 1 }), title('tvdb:2', ['daybreak']), title('tvdb:1', ['breaking bad'])],
+      order: ['tvdb:1', 'tvdb:2', 'tvdb:3'],
+    },
+    {
+      text: 'alien',
+      candidates: [
+        title('tmdb:1', ['alien'], { names: [{ name: 'alien', weight: 0.7 }] }),
+        title('tmdb:2', ['alien']),
+      ],
+      order: ['tmdb:2', 'tmdb:1'],
+    },
+    {
+      text: 'arrival',
+      candidates: [
+        title('tmdb:1', ['arrival']),
+        title('tmdb:2', ['arrival'], { releasedAt: now - 180 * day }),
+        title('tmdb:3', ['arrival'], { releasedAt: now }),
+      ],
+      order: ['tmdb:3', 'tmdb:2', 'tmdb:1'],
+      scores: [4.45, 4.40, 4.35],
+    },
+    {
+      text: 'heat',
+      candidates: [
+        title('tmdb:1', ['heat'], { sortTitle: 'heat b' }),
+        title('tmdb:2', ['heat'], { sortTitle: 'heat a' }),
+        title('tmdb:0', ['heat'], { sortTitle: 'heat b' }),
+      ],
+      order: ['tmdb:2', 'tmdb:0', 'tmdb:1'],
+    },
+  ];
+  for (const { text, candidates, order, shares, levels, scores } of cases) {
+    const ranked = rankSearch(text, candidates, now);
+    assert.deepEqual(ranked.map((entry) => entry.candidate.key), order, text);
+    if (shares) assert.deepEqual(ranked.map((entry) => entry.share), shares, text);
+    if (levels) assert.deepEqual(ranked.map((entry) => entry.level), levels, text);
+    if (scores) {
+      ranked.forEach((entry, index) => assert.ok(Math.abs(entry.score - scores[index]) < 0.01, `${text}: ${entry.candidate.key} scored ${entry.score}`));
+    }
+  }
+});
+
 // Routing an identifier to the wrong service, letting one failed service hide the other's results, sorting library matches after new ones, passing a service-local or full-size image URL to the browser, holding the faster service's results until the slower one answers, taking a library title's file count from its lookup record (Sonarr's says zero) or a stored answer, or caching a failed lookup or serving one past ten minutes breaks search.
 test('one search routes to Sonarr and Radarr and reports each outcome', async (t) => {
   const { openDatabase } = await import(databaseModuleUrl);
@@ -9601,9 +10197,9 @@ test('one search routes to Sonarr and Radarr and reports each outcome', async (t
   ]);
   assert.deepEqual(both.services, { sonarr: { kind: 'ok', count: 2 }, radarr: { kind: 'ok', count: 2 } });
   assert.deepEqual(both.results.map((result) => [result.key, result.inLibrary]), [
-    ['tvdb:2', true], ['tmdb:841', true], ['tvdb:1', false], ['tmdb:438631', false],
+    ['tmdb:841', true], ['tvdb:2', true], ['tmdb:438631', false], ['tvdb:1', false],
   ]);
-  const [libraryShow, libraryMovie, show, movie] = both.results;
+  const [libraryMovie, libraryShow, movie, show] = both.results;
   assert.deepEqual(show, {
     type: 'tv', service: 'sonarr', key: 'tvdb:1', title: 'Dune: Prophecy', year: 2024, network: 'HBO', status: 'continuing',
     rating: 7.4, overview: 'Sisters.', posterUrl: 'https://artworks.thetvdb.com/banners/v4/series/1/posters/a_t.jpg', inLibrary: false, libraryId: null,
@@ -9701,6 +10297,103 @@ test('one search routes to Sonarr and Radarr and reports each outcome', async (t
   const failedFirst = calls().map(([service]) => service);
   await lookUp('Dune');
   assert.deepEqual([...failedFirst, ...calls().map(([service]) => service)], ['sonarr', 'radarr', 'sonarr']);
+});
+
+// Writing the first line only after Sonarr and Radarr answer, looking them up for a cancelled request, listing an owned
+// title twice or as the service's row, or ranking a not-owned exact match above an owned typo match turns this red.
+test('search answers from the library index first, then adds Sonarr and Radarr rows below', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { parseMovie, parseSeries } = await import(arrModuleUrl);
+  const { createSearch, createSearchRoutes, parseSearchQuery, REMOTE_SEARCH_DELAY_MS } = await import(searchModuleUrl);
+  const { rebuildSearchIndexIfNeeded } = await import(new URL('../dist/server/searchIndex.js', import.meta.url).href);
+  const { createTitleStore } = await import(titleStoreModuleUrl);
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-search-library-'));
+  const database = openDatabase(join(root, 'media-manager.sqlite'));
+  t.after(async () => {
+    database.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const libraryCopy = database.prepare('INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  for (const [service, record] of [
+    ['radarr', parseMovie({ id: 3, title: 'Dune', year: 2021, tmdbId: 438631, imdbId: 'tt1160419', hasFile: true })],
+    ['radarr', parseMovie({ id: 4, title: 'Dunkirk', year: 2017, tmdbId: 374720, imdbId: 'tt5013056', hasFile: false })],
+    ['radarr', parseMovie({ id: 5, title: 'Arrival', year: 2016, tmdbId: 329865, imdbId: 'tt2543164', hasFile: true })],
+    ['sonarr', parseSeries({ id: 7, title: 'Severance', year: 2022, tvdbId: 371980, imdbId: 'tt11280740', statistics: { episodeFileCount: 9 } })],
+  ]) libraryCopy.run(service, record.id, record.title, record.year, JSON.stringify(record), 'x', 1);
+  rebuildSearchIndexIfNeeded(database);
+  const { fake, ...services } = connectArr(database);
+  // Sonarr: a not-owned exact match, then the owned show by its key. Radarr: the owned film by its key, then an owned
+  // film under another TMDB id that shares only its IMDb id.
+  fake.sonarr.state.lookup = [{ title: 'Dune', year: 2000, tvdbId: 2 }, { title: 'Severance', tvdbId: 371980 }];
+  fake.radarr.state.lookup = [{ title: 'Dune', tmdbId: 438631 }, { title: 'Arrival (re-release)', tmdbId: 999999, imdbId: 'tt2543164' }];
+  const lookups = () => ['sonarr', 'radarr'].flatMap((service) => fake[service].requests.filter(({ path }) => path.endsWith('/lookup')));
+  const search = createSearch(database, services, createTitleStore(database, { now: () => 1_800_000_000_000 }));
+  const waits = [];
+  const routes = createSearchRoutes(search, (ms) => new Promise((resolve) => waits.push({ ms, resolve })));
+  const keys = (response) => response.results.map((result) => result.key);
+  const open = async (path, init) => {
+    const response = await routes.request(path, init);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    const readLine = async () => {
+      while (!text.includes('\n')) {
+        const chunk = await reader.read();
+        if (chunk.done) return undefined;
+        text += chunk.value;
+      }
+      const line = text.slice(0, text.indexOf('\n'));
+      text = text.slice(text.indexOf('\n') + 1);
+      return JSON.parse(line);
+    };
+    const readRest = async () => {
+      const lines = [];
+      for (let line = await readLine(); line !== undefined; line = await readLine()) lines.push(line);
+      return lines;
+    };
+    return { response, readLine, readRest };
+  };
+  const held = async () => {
+    for (let turn = 0; turn < 100 && waits.length === 0; turn += 1) await drain();
+    assert.deepEqual(waits.map(({ ms }) => ms), [REMOTE_SEARCH_DELAY_MS]);
+    return waits.pop();
+  };
+
+  const owned = ['tmdb:438631', 'tmdb:374720'];
+  const reply = await open('/?q=dune');
+  assert.equal(reply.response.headers.get('x-accel-buffering'), 'no');
+  const first = await reply.readLine();
+  assert.deepEqual(keys(first), owned);
+  assert.deepEqual(first.services, { sonarr: { kind: 'pending' }, radarr: { kind: 'pending' } });
+  const pause = await held();
+  assert.equal(lookups().length, 0);
+  pause.resolve();
+  const last = (await reply.readRest()).at(-1);
+  assert.deepEqual(last.services, { sonarr: { kind: 'ok', count: 2 }, radarr: { kind: 'ok', count: 2 } });
+  // Dunkirk matches "dune" only through the typo allowance and still sits above Sonarr's not-owned "Dune".
+  assert.deepEqual(keys(last), [...owned, 'tvdb:2', 'tmdb:329865', 'tvdb:371980']);
+  assert.deepEqual(last.results.filter(({ inLibrary }) => inLibrary).map(({ key, libraryId, files }) => [key, libraryId, files]), [
+    ['tmdb:438631', 3, 1], ['tmdb:374720', 4, 0], ['tmdb:329865', 5, 1], ['tvdb:371980', 7, 9],
+  ]);
+
+  // A term not looked up yet, so only the cancel keeps Sonarr and Radarr from being asked.
+  const before = lookups().length;
+  const controller = new AbortController();
+  const cancelled = await open('/?q=dunkirk', { signal: controller.signal });
+  assert.deepEqual(keys(await cancelled.readLine()), ['tmdb:374720']);
+  const cancelledPause = await held();
+  controller.abort();
+  cancelledPause.resolve();
+  assert.deepEqual(await cancelled.readRest(), []);
+  assert.equal(lookups().length, before);
+
+  assert.deepEqual(search.local(parseSearchQuery('tvdb:371980')), {
+    results: [last.results.find(({ key }) => key === 'tvdb:371980')],
+    services: { sonarr: { kind: 'pending' }, radarr: { kind: 'pending' } },
+  });
+
+  // Ranking the services' rows by a name that cleans to nothing, instead of keeping their merged order, turns this red.
+  const punctuation = await search.search(parseSearchQuery('$'));
+  assert.deepEqual(keys(punctuation).sort(), ['tmdb:329865', 'tmdb:438631', 'tvdb:2', 'tvdb:371980']);
 });
 
 // Sending the owner's choices under the wrong fields, dropping the lookup record, keeping a `none` show monitored when new seasons are off, losing the per-season flags, forgetting the last profile and folder after a successful add, remembering a refused one, or dropping the existing item's id from a duplicate refusal turns this red.
@@ -17052,4 +17745,163 @@ test('the desktop player reads mpv\'s whole track list from one reply and starts
     { id: 42, type: 'sub', 'ff-index': null, lang: null, title: null, codec: 'eia_608', external: false, selected: true, default: true },
   ]);
   for (const nothing of [null, '', 'not json', '{}']) assert.deepEqual(tracksFrom(nothing), []);
+});
+
+// Moving the in-flight grab back into PickRelease's own state, so a reopened panel offers Grab for a release still being sent, turns this red.
+test('a grab in flight is not sent again from a reopened Pick a release panel', async (t) => {
+  const { chromium } = await import('playwright');
+  let browser;
+  try {
+    browser = await chromium.launch();
+  } catch (error) {
+    if (process.env.CI) throw error;
+    t.skip('Chromium is not installed: run sh scripts/setup.sh');
+    return;
+  }
+  t.after(() => browser.close());
+  const until = async (what, check, ceiling = 30_000) => {
+    const started = Date.now();
+    while (!(await check())) {
+      if (Date.now() - started > ceiling) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+
+  // Stand-in Sonarr: the repo's arr fake behind a real port, holding every grab until the test lets it answer.
+  const fake = createArrFake({ apiKey: 'test-key' });
+  fake.state.series = [{
+    id: 5, title: 'Severance', year: 2022, monitored: true, tags: [], images: [], qualityProfileId: 1, path: '/tv/Severance',
+    seasons: [{ seasonNumber: 2, monitored: true, statistics: { episodeFileCount: 0, episodeCount: 2, totalEpisodeCount: 2, sizeOnDisk: 0 } }],
+  }];
+  fake.state.episodes = [201, 202].map((id, index) => ({
+    id, seriesId: 5, seasonNumber: 2, episodeNumber: index + 1, title: `Episode ${index + 1}`, monitored: true,
+    airDateUtc: new Date(Date.UTC(2026, 6, 4) + index * 7 * 86_400_000).toISOString(), hasFile: false,
+  }));
+  const release = (guid, title) => ({
+    guid, indexerId: 1, indexer: 'PrivateHD', title, quality: { quality: { name: 'WEBDL-1080p' } }, size: 4_100_000_000, ageHours: 30,
+    seeders: 120, leechers: 3, approved: true, rejections: [], customFormatScore: 0, customFormats: [], indexerFlags: 0, protocol: 'torrent',
+    downloadUrl: `https://indexer.test/${guid}`, mappedEpisodeInfo: [{ id: 201 }], episodeRequested: true,
+  });
+  const forEpisode201 = [
+    release('r01', 'Severance.S02E01.1080p.ATVP.WEB-DL.DDP5.1.H.264-FLUX'),
+    release('r02', 'Severance.S02E01.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb'),
+  ];
+  let answerGrab;
+  const grabAnswered = new Promise((resolve) => { answerGrab = resolve; });
+  t.after(() => answerGrab());
+  fake.routes.push(async (method, url) => {
+    if (url.pathname === '/api/v3/release' && method === 'GET') {
+      return { status: 200, body: url.searchParams.get('episodeId') === '201' ? forEpisode201 : [] };
+    }
+    if (url.pathname === '/api/v3/release' && method === 'POST') {
+      await grabAnswered;
+      return { status: 200, body: {} };
+    }
+    if (url.pathname === '/api/v3/qualityprofile/1' && method === 'GET') {
+      return { status: 200, body: { items: [{ quality: { name: 'WEBDL-1080p' }, items: [] }] } };
+    }
+    return undefined;
+  });
+  const grabPosts = () => fake.requests.filter((request) => request.method === 'POST' && request.path === '/api/v3/release').length;
+  const { createServer } = await import('node:http');
+  const sonarr = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length === 0 ? undefined : Buffer.concat(chunks).toString('utf8');
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([, value]) => typeof value === 'string'));
+    const response = await fake.fetch(new URL(req.url, 'http://127.0.0.1'), { method: req.method, headers, body });
+    res.writeHead(response.status, { 'Content-Type': 'application/json' });
+    res.end(await response.text());
+  });
+  sonarr.listen(0, '127.0.0.1');
+  await once(sonarr, 'listening');
+  t.after(() => { sonarr.closeAllConnections(); sonarr.close(); });
+
+  // The app: settings and a session as scripts/screenshots/start.sh seeds them.
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-grab-in-flight-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const databasePath = join(root, 'data', 'media-manager.sqlite');
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { setSetting } = await import(settingsModuleUrl);
+  const database = openDatabase(databasePath);
+  setSetting(database, 'serviceAddresses', 'sonarr.url', `http://127.0.0.1:${sonarr.address().port}`);
+  setSetting(database, 'credentials', 'sonarr.apiKey', 'test-key');
+  setSetting(database, 'serviceAddresses', 'radarr.url', 'http://127.0.0.1:65302');
+  setSetting(database, 'credentials', 'radarr.apiKey', 'test-key');
+  setSetting(database, 'serviceAddresses', 'rtorrent.url', 'http://127.0.0.1:1');
+  setSetting(database, 'credentials', 'rtorrent.username', 'x');
+  setSetting(database, 'credentials', 'rtorrent.password', 'x');
+  setSetting(database, 'serviceAddresses', 'plex.url', 'http://127.0.0.1:1');
+  setSetting(database, 'credentials', 'plex.token', 'x');
+  for (const key of ['downloads.sonarr', 'downloads.radarr', 'library.sonarr', 'library.radarr', 'versions.sonarr', 'versions.radarr']) {
+    const folder = join(root, 'folders', key);
+    await mkdir(folder, { recursive: true });
+    setSetting(database, 'hostPaths', key, folder);
+  }
+  const token = randomBytes(32).toString('base64url');
+  database.prepare('INSERT INTO sessions (token_hash, owner_id, expires_at) VALUES (?, 1, ?)')
+    .run(createHash('sha256').update(token, 'utf8').digest('base64url'), Date.now() + 86_400_000);
+  database.close();
+
+  const { createServer: createNetServer } = await import('node:net');
+  const reserved = createNetServer().listen(0, '127.0.0.1');
+  await once(reserved, 'listening');
+  const port = reserved.address().port;
+  await new Promise((resolve) => reserved.close(resolve));
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const env = {
+    ...process.env, DB_PATH: databasePath, HOST: '127.0.0.1', NODE_NO_WARNINGS: '1', PORT: String(port), PLEX_OWNER_ID: '1', APP_ORIGIN: baseUrl,
+  };
+  delete env.TRACKER_RULES;
+  delete env.BACKUP_KEY;
+  delete env.BACKUP_RESTORE_KEY;
+  const child = spawn(process.execPath, [serverPath], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const exited = once(child, 'exit');
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const killTimer = setTimeout(() => child.kill('SIGKILL'), 5_000);
+      child.kill('SIGTERM');
+      try {
+        await exited;
+      } finally {
+        clearTimeout(killTimer);
+      }
+    }
+  });
+  await until('the server to listen', () => {
+    if (child.exitCode !== null) throw new Error(`Server exited before listening.\n${output}`);
+    return output.includes(`Listening on ${baseUrl}`);
+  }, 10_000);
+
+  const context = await browser.newContext();
+  await context.addCookies([{ name: 'mm_session', value: token, url: `${baseUrl}/` }]);
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/series/5`);
+  const pick = (id) => page.locator(`[data-row-key="episode:${id}"] button[aria-label="Pick a release"]`);
+  const rows = page.locator('[aria-label="Releases"] [role="row"]');
+
+  await pick(201).click();
+  const firstGrab = rows.locator('button:not([disabled])', { hasText: 'Grab' }).first();
+  await firstGrab.waitFor();
+  // A release row's title attribute starts with the release title.
+  const title = await firstGrab.evaluate((button) => button.closest('[role="row"]').getAttribute('title').split('\n')[0]);
+  await firstGrab.click();
+  await until('Sonarr to receive the grab', () => grabPosts() === 1);
+
+  await pick(202).click();
+  await page.locator('[data-row-key="episode:202"] button[aria-label="Close releases"]').waitFor();
+  await pick(201).click();
+  const row = page.locator(`[aria-label="Releases"] [role="row"][title^=${JSON.stringify(title)}]`);
+  const grab = row.locator('button', { hasText: 'Grab' });
+  await grab.waitFor();
+
+  assert.equal(await grab.getAttribute('aria-busy'), 'true', 'a reopened panel offers Grab for a release still being sent');
+  assert.equal(await grab.getAttribute('disabled'), null, 'Grab keeps keyboard focus while its grab is sent');
+  await grab.evaluate((button) => button.click());
+  answerGrab();
+  await grab.waitFor({ state: 'detached', timeout: 30_000 });
+  assert.equal(grabPosts(), 1);
 });
