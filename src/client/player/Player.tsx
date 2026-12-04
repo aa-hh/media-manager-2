@@ -492,7 +492,7 @@ export function PlayerProvider({ downloads, onUnauthenticated, children }: { dow
   }, [bridge]);
   useEffect(readLoadAhead, [readLoadAhead]);
 
-  // An address left at /play with nothing playing (a reload, or forward after closing) goes to the library; replace(), not a
+  // An address left at /play with nothing playing (a reload, or forward after closing) goes to Home; replace(), not a
   // screen change, because this runs inside the screen change that brought the address (navigation.ts).
   const playing = session !== null;
   useEffect(() => {

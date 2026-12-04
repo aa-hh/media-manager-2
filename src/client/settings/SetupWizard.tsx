@@ -677,7 +677,7 @@ export function SetupWizard({ status: initial, headingRef, signOutLabel, signOut
                   onClick={() => setStep('backup')}
                 />
               </nav>
-              <div ref={paneRef} className="flex min-w-0 flex-1 scroll-mt-20 flex-col gap-4">
+              <div ref={paneRef} className="flex min-w-0 flex-1 scroll-mt-[calc(var(--topbar)+1rem)] flex-col gap-4">
                 {load.kind === 'loading' ? <div><SkeletonRowTwoLine /><SkeletonRowTwoLine /></div> : (
                   <>
                     {/* Stays mounted once the services it reads from are saved, so coming back keeps the folders and any edits without reading them again. */}

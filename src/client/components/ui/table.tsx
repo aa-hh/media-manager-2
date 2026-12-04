@@ -4,18 +4,43 @@
 // Figma: TableRow — https://www.figma.com/design/xXlrfBjHLkPumAfRzEFXtO/media-manager-2----design-library?node-id=10-1217
 // Figma: TableCellTracker — https://www.figma.com/design/xXlrfBjHLkPumAfRzEFXtO/media-manager-2----design-library?node-id=10-1050
 import { ArrowDown } from 'lucide-react';
-import type { ComponentProps, CSSProperties } from 'react';
+import { type ComponentProps, type CSSProperties, useLayoutEffect, useRef, useState } from 'react';
 import { Logo, trackerLogo, trackerName } from '@/components/ui/logo';
 import { cn } from '@/lib/utils';
 
 /**
  * White, 1 px edge, radius 12, clips its rows. Children: a TableHeader, then rows. The rows sit in a body that
  * pulls up 1 px under the clipped bottom edge, so the last row's line is hidden however the rows are wrapped.
+ * Below 1024 px the table keeps its 1360 width and scrolls sideways; while it does, the edge is a focusable region
+ * named like the table, so keyboard users can scroll it.
  */
-function Table({ className, children, ...props }: ComponentProps<'div'>) {
+function Table({ className, children, 'aria-label': label, ...props }: ComponentProps<'div'>) {
+  const edge = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const element = edge.current;
+    if (element === null) return;
+    const measure = () => setOverflows(element.scrollWidth > element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    if (element.firstElementChild !== null) observer.observe(element.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <div role="table" className={cn('flex w-full flex-col overflow-hidden rounded-lg border border-border bg-card', className)} {...props}>
-      <div className="-mb-px flex flex-col">{children}</div>
+    <div
+      ref={edge}
+      tabIndex={overflows ? 0 : undefined}
+      role={overflows && label !== undefined ? 'region' : undefined}
+      aria-label={overflows ? label : undefined}
+      className={cn(
+        // overflow-y-hidden: the body's -mb-px would otherwise add a 1 px vertical scroll.
+        'flex w-full flex-col overflow-x-auto overflow-y-hidden rounded-lg border border-border bg-card',
+        overflows && 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        className,
+      )}
+    >
+      <div role="table" aria-label={label} className="-mb-px flex flex-col max-lg:min-w-340" {...props}>{children}</div>
     </div>
   );
 }

@@ -136,7 +136,7 @@ export function ImportPanel({ service, downloadId, onDone, onCancel, onUnauthent
                 <p className={label}>Files are hardlinked into the library, so the torrent keeps seeding.</p>
               </div>
               {allReasons.map((reason) => <Callout key={reason} look="risk" title={reason} />)}
-              <Table>
+              <Table aria-label="Files to import">
                 <RowImportFileHeader />
                 <RowImportFileGroup
                   open

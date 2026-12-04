@@ -1,13 +1,15 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { LogOut, Settings } from 'lucide-react';
-import { fn } from 'storybook/test';
+import type { CSSProperties } from 'react';
+import { expect, fn, waitFor } from 'storybook/test';
 import { AppBarDesktop, AppBarNavItem } from '@/components/ui/app-bar';
 import { Button } from '@/components/ui/button';
 import { InputSearch } from '@/components/ui/input-search';
 import { StatusInline } from '@/components/ui/status-inline';
+import { WatchButton } from '@/components/ui/watch-button';
 
 const navItems = [
-  { label: 'Library', path: '/', count: undefined, risk: false },
+  { label: 'Library', path: '/library', count: undefined, risk: false },
   { label: 'Discover', path: '/discover', count: undefined, risk: false },
   { label: 'Calendar', path: '/calendar', count: undefined, risk: false },
   { label: 'Downloads', path: '/downloads', count: 3, risk: false },
@@ -31,18 +33,20 @@ const nav = (current: string, disabled = false) => navItems.map((item) => (
 ));
 
 const search = (
-  <form role="search" className="flex min-w-0" onSubmit={(event) => event.preventDefault()}>
+  <form role="search" className="flex min-w-0 flex-1" onSubmit={(event) => event.preventDefault()}>
     <InputSearch
       type="search"
       aria-label="Search library, Sonarr and Radarr"
-      placeholder="Search movies and TV shows"
+      placeholder="Search..."
       defaultValue=""
       onClear={fn()}
       kbd="/"
-      wrapperClassName="w-160 min-w-0"
+      wrapperClassName="w-full min-w-0 2xl:w-160"
     />
   </form>
 );
+
+const watch = (current = false) => <WatchButton href="/" current={current} onClick={(event) => event.preventDefault()} />;
 
 const actions = (signOut = 'Sign out', problem?: string) => (
   <>
@@ -60,7 +64,8 @@ const meta = {
   args: {
     productName: <h1>media-manager-2</h1>,
     search,
-    nav: nav('/'),
+    watch: watch(),
+    nav: nav('/library'),
     actions: actions(),
   },
 } satisfies Meta<typeof AppBarDesktop>;
@@ -82,9 +87,43 @@ export const SignOutFailed: Story = { args: { actions: actions('Try sign out aga
 export const Setup: Story = {
   args: {
     search: undefined,
+    watch: undefined,
     nav: undefined,
     actions: <Button variant="ghost" icon={<LogOut />}>Sign out</Button>,
   },
 };
 
 export const SignedOut: Story = { args: { signedOut: true } };
+
+// Home is showing: Watch is lit and no navigation item is current.
+export const OnHome: Story = { args: { watch: watch(true), nav: nav('/') } };
+
+// A 375 px box with the phone's 16 px margins. The bar's layout follows the window width, not this box: below 1536 px it
+// stacks into three rows with the navigation scrolling sideways, so story checks (run 1200 px wide) show every bar story stacked.
+const phone: Story['render'] = (args) => (
+  <div className="w-93.75" style={{ '--page-margin': 'var(--page-margin-phone)' } as CSSProperties}>
+    <AppBarDesktop {...args} />
+  </div>
+);
+
+// Turns red if the stacked bar stops growing to fit its rows, a button runs past its right edge, or --topbar stops
+// following the bar's measured height.
+const fitsInBar: Story['play'] = async ({ canvasElement }) => {
+  const header = canvasElement.querySelector('header')!;
+  const box = header.getBoundingClientRect();
+  await expect(canvasElement.querySelector('nav')!.getBoundingClientRect().bottom).toBeLessThanOrEqual(box.bottom);
+  for (const button of header.querySelectorAll('button')) {
+    await expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(box.right);
+  }
+  await waitFor(() => expect(Math.round(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar'))))
+    .toBe(Math.round(header.getBoundingClientRect().height)));
+};
+
+export const Phone: Story = { args: OnHome.args, render: phone, play: fitsInBar };
+
+// Home's sign-out failure on a phone: the message and "Try sign out again" wrap inside the bar.
+export const PhoneSignOutFailed: Story = {
+  args: { ...OnHome.args, actions: actions('Try sign out again', 'Sign-out failed. Your session may still be active.') },
+  render: phone,
+  play: fitsInBar,
+};

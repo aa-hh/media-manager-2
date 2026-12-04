@@ -52,7 +52,7 @@ const writeSearchQuery = (query: string) => {
 };
 
 const navItems = [
-  { label: 'Library', path: '/' },
+  { label: 'Library', path: '/library' },
   { label: 'Discover', path: '/discover' },
   { label: 'Calendar', path: '/calendar' },
   { label: 'Downloads', path: '/downloads' },
@@ -103,6 +103,7 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
   // 'play' is only a fresh load at that address, which the player corrects.
   const view = pathname.startsWith('/play/') ? 'play'
     : pathname === '/search' || query.trim() !== '' ? 'search'
+    : pathname === '/library' ? 'library'
     : pathname === '/downloads' ? 'downloads'
       : pathname === '/flagged' ? 'flagged'
       : pathname === '/history' ? 'history'
@@ -133,11 +134,11 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
       <AppBarDesktop
         className="sticky top-0 z-10"
         productName={<h1 ref={headingRef} tabIndex={-1}>media-manager-2</h1>}
-        home={{ href: '/', 'aria-label': 'media-manager-2, go to the library', onClick: openPath('/') }}
+        home={{ href: '/', 'aria-label': 'media-manager-2, go to Home', onClick: openPath('/') }}
         search={(
           <form
             role="search"
-            className="flex min-w-0"
+            className="flex min-w-0 flex-1"
             onSubmit={(event) => {
               event.preventDefault();
               search(query);
@@ -149,7 +150,7 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
               autoComplete="off"
               spellCheck={false}
               aria-label="Search library, Sonarr and Radarr"
-              placeholder="Search movies and TV shows"
+              placeholder="Search..."
               maxLength={MAX_QUERY_LENGTH}
               value={query}
               onKeyDown={(event) => {
@@ -162,12 +163,12 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
               onValueChange={(value) => setQuery(value)}
               onClear={() => setQuery('')}
               kbd="/"
-              wrapperClassName="w-160 min-w-0"
+              wrapperClassName="w-full min-w-0 2xl:w-160"
             />
           </form>
         )}
         nav={navItems.map((item) => {
-          const current = item.path === '/' ? pathname === '/' : pathname.startsWith(item.path);
+          const current = pathname.startsWith(item.path);
           return (
             <AppBarNavItem
               key={item.path}

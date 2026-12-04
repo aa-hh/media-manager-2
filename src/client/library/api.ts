@@ -38,8 +38,16 @@ export type ContinueWatchingItem = {
   episode: { seasonNumber: number; episodeNumber: number; title: string | null } | null;
 };
 
+export type RecentlyAddedItem = { service: Service; id: number; addedAt: number };
+
 /** `unavailable`: Plex did not answer; `off`: a Jellyfin owner or no Plex set up. */
-export type LibraryWatch = { kind: 'ok'; machineIdentifier: string; continueWatching: ContinueWatchingItem[] } | { kind: 'unavailable' } | { kind: 'off' };
+export type LibraryWatch = {
+  kind: 'ok';
+  machineIdentifier: string;
+  continueWatching: ContinueWatchingItem[];
+  recentlyAddedTv: RecentlyAddedItem[];
+  recentlyAddedFilms: RecentlyAddedItem[];
+} | { kind: 'unavailable' } | { kind: 'off' };
 
 export type Playable = {
   ratingKey: string;

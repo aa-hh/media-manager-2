@@ -13228,6 +13228,70 @@ test('the in-app player seeks, reports to Plex and picks what plays next by Plex
   });
 });
 
+test('Home rows, featured card and watch-page addresses follow Plex watch status', async () => {
+  // home/model.ts imports library/watch.ts at run time, so that import is pointed at watch.ts loaded the same way.
+  const { stripTypeScriptTypes } = await import('node:module');
+  const source = async (path) => stripTypeScriptTypes(await readFile(new URL(path, import.meta.url), 'utf8'));
+  const asUrl = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
+  const watchUrl = asUrl(await source('../src/client/library/watch.ts'));
+  const { homeRows, featuredTile, featuredLine, detailsPath } = await import(
+    asUrl((await source('../src/client/home/model.ts')).replace("'../library/watch'", JSON.stringify(watchUrl))));
+
+  const show = (id, watch, added) => ({ type: 'tv', service: 'sonarr', id, year: 2020, added, watch });
+  const film = (id, watch, added) => ({ type: 'movie', service: 'radarr', id, year: 2021, added, watch });
+  const shown = (viewedLeafCount) => ({ kind: 'show', ratingKey: 'S', leafCount: 10, viewedLeafCount, lastViewedAt: null });
+  const filmed = (rest = {}) => ({ kind: 'movie', ratingKey: 'M', viewOffsetMs: null, durationMs: 7_200_000, viewCount: 0, lastViewedAt: null, ...rest });
+  const titles = [
+    show(1, shown(0), '2026-01-03'),
+    show(2, shown(4), '2026-01-01'),
+    film(3, filmed(), '2026-01-05'),
+    film(4, filmed({ viewOffsetMs: 100 }), '2026-01-02'),
+    film(5, null, null),
+    show(6, shown(0), null),
+  ];
+  const min = 60_000;
+  const resume = (service, id, rest = {}) => ({ service, id, viewOffsetMs: null, durationMs: null, lastViewedAt: null, episode: null, ...rest });
+  const lamp = { seasonNumber: 2, episodeNumber: 5, title: 'Lamp Room' };
+  const ok = (rest = {}) => ({ kind: 'ok', machineIdentifier: 'm', continueWatching: [], recentlyAddedTv: [], recentlyAddedFilms: [], ...rest });
+  const full = ok({
+    continueWatching: [
+      resume('sonarr', 2, { viewOffsetMs: 21 * min, durationMs: 52 * min, episode: lamp }),
+      resume('sonarr', 2, { viewOffsetMs: 5 * min, durationMs: 52 * min, episode: lamp }),
+      resume('radarr', 99),
+      resume('radarr', 4, { viewOffsetMs: 56 * min, durationMs: 120 * min }),
+    ],
+    recentlyAddedTv: [{ service: 'sonarr', id: 1, addedAt: 5 }, { service: 'sonarr', id: 2, addedAt: 9 }],
+    recentlyAddedFilms: [{ service: 'radarr', id: 3, addedAt: 7 }, { service: 'radarr', id: 99, addedAt: 8 }],
+  });
+  const shape = (rows) => rows.map((row) => [row.key, row.heading, row.tiles.map((tile) => `${tile.title.service}:${tile.title.id}`)]);
+  const rowsFull = homeRows(titles, full);
+  const recentOnly = homeRows(titles, ok({ recentlyAddedFilms: [{ service: 'radarr', id: 3, addedAt: 7 }] }));
+
+  // Reordering the rows, keeping a duplicate or unknown entry, dropping the notStarted rule, or answering without Plex turns this red.
+  const cases = [
+    ['row order, empty rows left out, duplicates collapsed, merged lists newest first, notStarted rule', shape(rowsFull), [
+      ['continue', 'Continue watching', ['sonarr:2', 'radarr:4']],
+      ['recent', 'Recently added', ['sonarr:2', 'radarr:3', 'sonarr:1']],
+      ['not-watched', 'Not watched yet', ['radarr:3', 'sonarr:1', 'sonarr:6']],
+    ]],
+    ['Continue watching tile carries status and watch bar', rowsFull[0].tiles.map(({ status, watched }) => [status, watched]), [['S2 E5 · 31 min left', 40], ['1 h 4 min left', 47]]],
+    ['rows with no tiles are left out', shape(homeRows([], ok())), []],
+    ['Plex unavailable', homeRows(titles, { kind: 'unavailable' }), []],
+    ['Plex off', homeRows(titles, { kind: 'off' }), []],
+    ['detailsPath of a show with an episode', detailsPath(titles[1], full.continueWatching[0]), '/watch/show/2?season=2&episode=5'],
+    ['detailsPath of a show without one', detailsPath(titles[1]), '/watch/show/2'],
+    ['detailsPath of a film', detailsPath(titles[2], full.continueWatching[3]), '/watch/movie/3'],
+    ['featuredTile takes Continue watching first', featuredTile(rowsFull).path, '/watch/show/2?season=2&episode=5'],
+    ['featuredTile falls back to Recently added', featuredTile(recentOnly).path, '/watch/movie/3'],
+    ['featuredTile with no rows', featuredTile([]), null],
+    ['featuredLine of an episode', featuredLine(rowsFull[0].tiles[0]), 'S2 E5 · Lamp Room · 31 min left'],
+    ['featuredLine of a film', featuredLine(rowsFull[0].tiles[1]), '1 h 4 min left'],
+    ['featuredLine without an item is the year', featuredLine(rowsFull[1].tiles[0]), '2020'],
+    ['featuredLine without an item or year', featuredLine({ title: { year: null }, path: '/' }), undefined],
+  ];
+  for (const [name, actual, expected] of cases) assert.deepEqual(actual, expected, name);
+});
+
 test('title page Play follows Plex watch status', async (t) => {
   // playLine.ts imports library/watch.ts at run time, so that import is pointed at watch.ts loaded the same way.
   const { stripTypeScriptTypes } = await import('node:module');

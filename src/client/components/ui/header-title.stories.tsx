@@ -24,7 +24,7 @@ const meta = {
     title: 'Severance',
     posterUrl,
     backdropUrl,
-    section: <SectionLabel label="TV" place="Library" href="/" onClick={fn()} />,
+    section: <SectionLabel label="TV" place="Library" href="/library" onClick={fn()} />,
     bookmark: { state: 'all', onToggle: fn() },
     meta: 'TV · Apple TV+ · 2022 · Continuing · TV-MA · ★ 8.7 · 2 seasons · 19 episodes',
     badges: (

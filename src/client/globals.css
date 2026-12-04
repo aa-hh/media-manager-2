@@ -312,6 +312,13 @@
   --status-blocked: #e0433a;
 }
 
+/* Phone layout starts below 64rem (1024 px at the default font size), the same edge as Tailwind's max-lg. */
+@media (width < 64rem) {
+  :root {
+    --page-margin: var(--page-margin-phone);
+  }
+}
+
 /* Under reduced motion every slide and scale becomes a plain fade, size changes are instant and loops stop. */
 @media (prefers-reduced-motion: reduce) {
   :root {
