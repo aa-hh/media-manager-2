@@ -9,6 +9,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -61,7 +62,8 @@ val LocalServerImages = staticCompositionLocalOf<ServerImages?> { null }
 
 /**
  * A picture from our server at [path], filling [modifier]; nothing while it loads, when it fails or when [path] is null.
- * With [timing] set, logs how long the load took from when that path was first composed.
+ * With [timing] set, logs how long the load took from when that path was first composed. [fadeIn] false shows it
+ * without the loader's 200 ms fade.
  */
 @Composable
 fun ServerImage(
@@ -72,6 +74,7 @@ fun ServerImage(
     onSuccess: () -> Unit = {},
     onError: () -> Unit = {},
     timing: String? = null,
+    fadeIn: Boolean = true,
 ) {
     val images = LocalServerImages.current ?: return
     val url = path?.let(images::url) ?: return
@@ -79,8 +82,9 @@ fun ServerImage(
     fun log(ok: Boolean) {
         if (timing != null) Log.i(TIMING_TAG, "$timing load ms=${SystemClock.uptimeMillis() - start} ok=$ok path=$path")
     }
+    val context = LocalContext.current
     AsyncImage(
-        model = url,
+        model = if (fadeIn) url else remember(url) { ImageRequest.Builder(context).data(url).crossfade(false).build() },
         contentDescription = null,
         imageLoader = images.loader,
         modifier = modifier,
