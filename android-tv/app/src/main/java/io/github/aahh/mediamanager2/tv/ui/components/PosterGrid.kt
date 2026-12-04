@@ -4,6 +4,8 @@ package io.github.aahh.mediamanager2.tv.ui.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.relocation.BringIntoViewResponder
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +34,13 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import io.github.aahh.mediamanager2.tv.ui.AppTheme
 import io.github.aahh.mediamanager2.tv.ui.Tokens
 import io.github.aahh.mediamanager2.tv.ui.browse.rememberEdgeSpec
@@ -46,6 +53,14 @@ fun focusAfterChange(focusedKey: String?, focusedIndex: Int, keys: List<String>)
     keys.isEmpty() -> null
     focusedKey != null && focusedKey in keys -> focusedKey
     else -> keys[focusedIndex.coerceIn(0, keys.lastIndex)]
+}
+
+// The focused card grows 1.1x outside its cell; without this the grown card, not the cell, would set the scroll target.
+@OptIn(ExperimentalFoundationApi::class)
+private class CellBounds : BringIntoViewResponder {
+    var size = Size.Zero
+    override fun calculateRectForParent(localRect: Rect) = size.toRect()
+    override suspend fun bringChildIntoView(localRect: () -> Rect?) {}
 }
 
 /**
@@ -101,11 +116,12 @@ fun <T> PosterGrid(
     LaunchedEffect(refocus) {
         if (refocus == 0) return@LaunchedEffect
         withFrameNanos { }
-        runCatching { entry.requestFocus() }
+        // The first call lands on the grid, whose focusRestorer would answer with its saved card; the second runs inside the grid, past it.
+        runCatching { entry.requestFocus(); entry.requestFocus() }
     }
     LaunchedEffect(emptied) { if (emptied > 0) onEmptied() }
 
-    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeSpec(start = 21.dp, end = 48.dp)) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeSpec(start = 21.dp, end = 48.5.dp)) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(5),
             modifier = modifier.onFocusChanged { holdsFocus[0] = it.hasFocus }.focusRestorer(entry),
@@ -116,7 +132,10 @@ fun <T> PosterGrid(
         ) {
             itemsIndexed(items, key = { _, item -> key(item) }) { index, item ->
                 val itemKey = key(item)
+                val cell = remember { CellBounds() }
                 val cardModifier = Modifier
+                    .onSizeChanged { cell.size = it.toSize() }
+                    .bringIntoViewResponder(cell)
                     .onFocusChanged {
                         if (it.hasFocus) {
                             savedKey[0] = itemKey

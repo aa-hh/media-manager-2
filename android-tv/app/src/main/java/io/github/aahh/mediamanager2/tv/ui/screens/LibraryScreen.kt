@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import io.github.aahh.mediamanager2.tv.api.ApiResult
 import io.github.aahh.mediamanager2.tv.api.LibraryApi
@@ -76,6 +77,7 @@ fun LibraryScreen(kind: LibraryKind, library: LibraryApi, downloads: DownloadsFe
     var picked by rememberSaveable { mutableStateOf(LibraryTab.All) }
     var chosenByUser by remember { mutableStateOf(false) }
     val tabFocus = remember { FocusRequester() }
+    val gridFocused = remember { booleanArrayOf(false) }
 
     LaunchedEffect(reads) {
         reading = true
@@ -141,8 +143,9 @@ fun LibraryScreen(kind: LibraryKind, library: LibraryApi, downloads: DownloadsFe
                     if (cards.isEmpty()) {
                         val empty = emptyNotice(type, tab)
                         EmptyRails(empty.heading, empty.line)
+                        val toTab = remember { !chosenByUser || gridFocused[0] }
                         LaunchedEffect(Unit) {
-                            if (chosenByUser) return@LaunchedEffect
+                            if (!toTab) return@LaunchedEffect
                             withFrameNanos { }
                             runCatching { tabFocus.requestFocus() }
                         }
@@ -154,7 +157,7 @@ fun LibraryScreen(kind: LibraryKind, library: LibraryApi, downloads: DownloadsFe
                             PosterGrid(
                                 items = cards,
                                 key = { it.item.key },
-                                modifier = Modifier.fillMaxSize().padding(top = 62.dp),
+                                modifier = Modifier.fillMaxSize().padding(top = 62.dp).onFocusChanged { gridFocused[0] = it.hasFocus },
                                 takeFocus = !chosenByUser,
                                 onEmptied = { runCatching { tabFocus.requestFocus() } },
                             ) { card, modifier ->
