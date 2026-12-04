@@ -1,7 +1,10 @@
 package io.github.aahh.mediamanager2.tv.api
 
 import java.io.IOException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
@@ -185,15 +188,26 @@ class BrowseApi(private val client: ServerClient) {
     /**
      * Searches Sonarr and Radarr. The server sends a line as soon as one service has results and a last one once both
      * have; [onAnswer] gets each (on a background thread). The result is the last answer, or Failed when the reply
-     * ends while a service is still pending.
+     * ends while a service is still pending. Cancelling the caller cancels the request itself (`Call.cancel()`), so the
+     * read stops at once and the server sees the request closed; the caller then gets a CancellationException.
      */
     suspend fun search(query: String, onAnswer: (SearchAnswer) -> Unit = {}): ApiResult<SearchAnswer> {
         val term = query.trim().replace(WHITESPACE, " ")
         require(term.isNotEmpty() && term.length <= MAX_QUERY_LENGTH) { "query empty or longer than $MAX_QUERY_LENGTH" }
         val url = client.url("/api/search").newBuilder().addQueryParameter("q", term).build()
         return withContext(Dispatchers.IO) {
+            val call = client.http.newCall(Request.Builder().url(url).build())
+            // execute() and the line reads block and ignore cancellation, so a cancelled caller cancels the call instead.
+            // Started undispatched so it is waiting before the call starts, even if the caller is already cancelled.
+            val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    call.cancel()
+                }
+            }
             try {
-                client.http.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                call.execute().use { response ->
                     if (!response.isSuccessful) return@withContext ApiResult.Error(response.code, null)
                     val source = response.body.source()
                     var last: SearchAnswer? = null
@@ -210,6 +224,8 @@ class BrowseApi(private val client: ServerClient) {
                 ApiResult.Failed(IOException("unreadable search answer", error))
             } catch (error: IllegalArgumentException) {
                 ApiResult.Failed(IOException("unreadable search answer", error))
+            } finally {
+                canceller.cancel()
             }
         }
     }

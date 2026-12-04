@@ -169,7 +169,7 @@ fun RailsPage(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun rememberEdgeSpec(start: Dp, end: Dp): BringIntoViewSpec {
+internal fun rememberEdgeSpec(start: Dp, end: Dp): BringIntoViewSpec {
     val density = LocalDensity.current
     return remember(density, start, end) {
         val before = with(density) { start.toPx() }
