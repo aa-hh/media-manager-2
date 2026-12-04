@@ -240,7 +240,7 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
             composable<TvRoute> { signedIn(client) { TopLevel(TvRoute) { LibraryScreen(LibraryKind.Shows, LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<FilmsRoute> { signedIn(client) { TopLevel(FilmsRoute) { LibraryScreen(LibraryKind.Films, LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<SearchRoute> { signedIn(client) { TopLevel(SearchRoute) { SearchScreen(BrowseApi(it), LibraryApi(it), onNavigate = ::go) } } }
-            composable<DiscoverRoute> { signedIn(client) { TopLevel(DiscoverRoute) { DiscoverScreen(BrowseApi(it), LibraryApi(it), onNavigate = ::go) } } }
+            composable<DiscoverRoute> { signedIn(client) { TopLevel(DiscoverRoute) { DiscoverScreen(BrowseApi(it), LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<PlexListRoute> { entry ->
                 val route = entry.toRoute<PlexListRoute>()
                 signedIn(client) { TopLevel(route) { PlexListScreen(route.id, route.title, LibraryApi(it), onNavigate = ::go) } }

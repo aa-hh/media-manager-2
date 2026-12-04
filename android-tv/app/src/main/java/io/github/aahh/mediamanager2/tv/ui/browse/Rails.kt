@@ -34,7 +34,7 @@ sealed interface RailItem {
     }
 
     /** A Trakt card from Discover; [result]'s `libraryId` is set when it is already in the library. */
-    data class Found(val result: DiscoverResult) : RailItem {
+    data class Found(val result: DiscoverResult, val mark: FoundMark? = null) : RailItem {
         override val key get() = "${result.type}:${result.tmdbId}"
         val subtitle get() = typeAndYear(result.type == "tv", result.year)
     }
@@ -44,6 +44,9 @@ sealed interface RailItem {
         override val key get() = "list:${playlist.id}"
     }
 }
+
+/** Discover's one mark on a card already in the library: a null [percent] is the check, a number is the download ring. */
+data class FoundMark(val percent: Int? = null, val stuck: Boolean = false)
 
 data class Rail(val key: String, val label: String, val items: List<RailItem>)
 

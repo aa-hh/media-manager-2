@@ -62,6 +62,7 @@ object TvIcons {
                 "9.81L18 6L14.19 14.19Z",
         )
     }
+    val Info by lazy { icon("info", "M11 17h2v-6h-2v6zm1-15C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 9h2V7h-2v2z") }
     val PlaylistPlay by lazy { icon("playlist_play", "M3 10H14V12H3V10ZM3 6H14V8H3V6ZM3 14H10V16H3V14ZM16 13V21L22 17L16 13Z") }
     val Settings by lazy {
         icon(
@@ -344,7 +345,7 @@ private fun IconsPreview() = AppTheme {
             TvIcons.Home, TvIcons.Tv, TvIcons.Movie, TvIcons.Search, TvIcons.Explore, TvIcons.PlaylistPlay, TvIcons.Settings,
             TvIcons.Check, TvIcons.Bookmark, TvIcons.BookmarkBorder, TvIcons.VisibilityOff, TvIcons.RadioChecked,
             TvIcons.RadioUnchecked, TvIcons.PlayArrow, TvIcons.Pause, TvIcons.Replay10, TvIcons.Forward30, TvIcons.Subtitles,
-            TvIcons.Library, TvIcons.Download, TvIcons.CloudOff,
+            TvIcons.Library, TvIcons.Download, TvIcons.CloudOff, TvIcons.Info,
         )) Icon(vector, contentDescription = null, tint = Tokens.foreground)
     }
 }

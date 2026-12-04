@@ -57,6 +57,8 @@ import io.github.aahh.mediamanager2.tv.ui.components.Backdrop
 import io.github.aahh.mediamanager2.tv.ui.components.BackdropScrim
 import io.github.aahh.mediamanager2.tv.ui.components.ButtonKind
 import io.github.aahh.mediamanager2.tv.ui.components.CardActionTarget
+import io.github.aahh.mediamanager2.tv.ui.components.CardMarkDownloading
+import io.github.aahh.mediamanager2.tv.ui.components.CardMarkInLibrary
 import io.github.aahh.mediamanager2.tv.ui.components.PosterTile
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImage
 import io.github.aahh.mediamanager2.tv.ui.components.TitleSummary
@@ -244,7 +246,14 @@ internal fun RailCard(
             modifier = modifier,
             width = width,
             caption = caption,
-        ) { ServerImage(item.result.posterUrl, Modifier.fillMaxSize()) }
+        ) {
+            ServerImage(item.result.posterUrl, Modifier.fillMaxSize())
+            val mark = item.mark
+            if (mark != null) {
+                val place = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
+                if (mark.percent == null) CardMarkInLibrary(place) else CardMarkDownloading(mark.percent, mark.stuck, place)
+            }
+        }
         is RailItem.PlexList -> if (caption) {
             PlaylistTile(item, library, onOpen, modifier)
         } else {

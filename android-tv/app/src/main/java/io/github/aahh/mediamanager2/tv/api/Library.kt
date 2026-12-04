@@ -150,9 +150,58 @@ data class Season(val seasonNumber: Int, val monitored: Boolean = false, val pos
 @Serializable
 data class TitleLinks(val imdbId: String? = null, val tvdbId: Int? = null, val tmdbId: Int? = null)
 
-/** `GET /api/library/preview/sonarr/tmdb/:tmdbId`, read only for its links: a show outside the library has `id: null`. */
+/**
+ * `GET /api/library/preview/sonarr/tmdb/:tmdbId`: a show outside the library has `id: null`. Adding reads its links;
+ * Discover also reads the status, ratings and seasons.
+ */
 @Serializable
-data class ShowPreview(val links: TitleLinks? = null)
+data class ShowPreview(
+    val links: TitleLinks? = null,
+    val status: String? = null,
+    val ended: Boolean = false,
+    val firstAired: String? = null,
+    val ratingsBySite: SiteRatings? = null,
+    val seasons: List<PreviewSeason> = emptyList(),
+)
+
+/** One rating site's score: IMDb 0-10, Rotten Tomatoes and Metacritic 0-100. */
+@Serializable
+data class SiteRating(val value: Double)
+
+/** The sites Discover shows; a site with no score is null. */
+@Serializable
+data class SiteRatings(val imdb: SiteRating? = null, val rottenTomatoes: SiteRating? = null, val metacritic: SiteRating? = null)
+
+@Serializable
+data class ReleaseDates(val inCinemas: String? = null, val digital: String? = null, val physical: String? = null)
+
+/** `GET /api/library/preview/radarr/:tmdbId`: a film looked up by its TMDB id. `status` is Radarr's (`released`, `inCinemas`, ...). */
+@Serializable
+data class FilmPreview(
+    val status: String? = null,
+    val year: Int? = null,
+    val runtime: Int? = null,
+    val ratings: SiteRatings? = null,
+    val releaseDates: ReleaseDates? = null,
+    val collectionTmdbId: Int? = null,
+)
+
+@Serializable
+data class PreviewSeason(val seasonNumber: Int)
+
+@Serializable
+data class AiringSeason(val seasonNumber: Int, val aired: Int = 0)
+
+/** `GET /api/library/tmdb/tv/:tmdbId/airing`: aired episodes per season and the next air date, from TMDB. */
+@Serializable
+data class Airing(val seasons: List<AiringSeason>? = null, val nextAirDate: String? = null)
+
+@Serializable
+data class CollectionSize(val films: Int, val allReleased: Boolean = false)
+
+/** `GET /api/library/tmdb/collection/:collectionTmdbId`. */
+@Serializable
+data class CollectionAnswer(val collection: CollectionSize? = null)
 
 /** `GET /api/library/series/:id`. */
 @Serializable
@@ -257,6 +306,24 @@ class LibraryApi(internal val client: ServerClient) {
     suspend fun previewShowByTmdb(tmdbId: Int): ApiResult<ShowPreview> {
         require(tmdbId > 0) { "not a TMDB id" }
         return client.get("/api/library/preview/sonarr/tmdb/$tmdbId", ShowPreview.serializer())
+    }
+
+    /** A film looked up by its TMDB id: its status, release dates, runtime, ratings and collection. */
+    suspend fun previewFilm(tmdbId: Int): ApiResult<FilmPreview> {
+        require(tmdbId > 0) { "not a TMDB id" }
+        return client.get("/api/library/preview/radarr/$tmdbId", FilmPreview.serializer())
+    }
+
+    /** A show's aired episodes per season and its next air date, by TMDB id. */
+    suspend fun airing(tmdbId: Int): ApiResult<Airing> {
+        require(tmdbId > 0) { "not a TMDB id" }
+        return client.get("/api/library/tmdb/tv/$tmdbId/airing", Airing.serializer())
+    }
+
+    /** How many films a TMDB collection holds. */
+    suspend fun collectionSize(collectionTmdbId: Int): ApiResult<CollectionAnswer> {
+        require(collectionTmdbId > 0) { "not a TMDB id" }
+        return client.get("/api/library/tmdb/collection/$collectionTmdbId", CollectionAnswer.serializer())
     }
 
     /** The top of Home for up to 300 cards in one read, keyed `sonarr:<id>`, `radarr:<id>`, `movie:<tmdbId>` or `tv:<tmdbId>`. */
