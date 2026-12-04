@@ -35,12 +35,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
@@ -112,12 +112,13 @@ fun RailsPage(
         if (rails.isNotEmpty() && !focusPlaced) focusPlaced = runCatching { firstCard.requestFocus() }.isSuccess
     }
 
-    val topAlpha by animateFloatAsState(if (focusedRail <= 0) 1f else 0f, tween(150), label = "top")
+    // Read in the two layers below, not here, so the fade recomposes nothing.
+    val topAlpha = animateFloatAsState(if (focusedRail <= 0) 1f else 0f, tween(150), label = "top")
     val current = shown
     val summary = current?.let { summaries[it.key] }
 
     Box(modifier.fillMaxSize().background(Tokens.background)) {
-        Backdrop(BackdropScrim.Browse, Modifier.alpha(topAlpha)) {
+        Backdrop(BackdropScrim.Browse, Modifier.graphicsLayer { alpha = topAlpha.value; clip = alpha != 1f }) {
             Crossfade(summary?.backdropPath, animationSpec = tween(150), label = "backdrop picture") { path ->
                 ServerImage(path, Modifier.fillMaxSize())
             }
@@ -128,7 +129,7 @@ fun RailsPage(
             item(key = "summary") {
                 Box(Modifier.fillMaxWidth().height(288.dp)) {
                     if (current != null) {
-                        TitleSummary(overline(current), nameOf(current), summary?.text, Modifier.padding(start = 120.dp, top = 110.dp).alpha(topAlpha))
+                        TitleSummary(overline(current), nameOf(current), summary?.text, Modifier.padding(start = 120.dp, top = 110.dp).graphicsLayer { alpha = topAlpha.value; clip = alpha != 1f })
                     }
                 }
             }
