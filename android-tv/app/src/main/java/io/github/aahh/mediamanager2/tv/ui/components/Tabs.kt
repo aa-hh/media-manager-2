@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,7 +43,7 @@ fun Tab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifie
     val focused by interaction.collectIsFocusedAsState()
     val fill by animateFocusColor(focused, Tokens.control, Tokens.foregroundOnDark)
     val content by animateFocusColor(focused, if (selected) Tokens.foreground else Tokens.mutedForeground, Tokens.background)
-    Column(modifier.semantics { this.selected = selected }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.semantics { this.selected = selected }.width(IntrinsicSize.Max), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
                 .height(32.dp)
