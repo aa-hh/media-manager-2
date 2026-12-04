@@ -109,7 +109,10 @@ sealed interface LiveEvent {
 /** `tone` is `normal` or `risk`. */
 data class Status(val word: String, val tone: String, val detail: String)
 
-/** One download, as the web's Downloads row: [progress] is null while the release is not in rTorrent yet. */
+/**
+ * One download, as the web's Downloads row: [progress] is null while the release is not in rTorrent yet. [complete] is
+ * true for a torrent rTorrent has finished.
+ */
 data class Row(
     val key: String,
     val label: String,
@@ -120,6 +123,7 @@ data class Row(
     val queueItem: QueueItem?,
     val downRate: Long,
     val downloading: Boolean,
+    val complete: Boolean,
 )
 
 /** What a title page shows for an episode or film: the row's status word and tone, its percent and speed. */
@@ -251,6 +255,7 @@ fun buildRows(snapshot: Snapshot): List<Row> {
             queueItem = items.firstOrNull(),
             downRate = torrent.downRate,
             downloading = !torrent.complete && torrent.started,
+            complete = torrent.complete,
         )
     }
     for (items in queueWithoutTorrent) {
@@ -271,6 +276,7 @@ fun buildRows(snapshot: Snapshot): List<Row> {
             queueItem = item,
             downRate = 0,
             downloading = false,
+            complete = false,
         )
     }
     for (problem in unclaimed.keys) {
@@ -290,6 +296,7 @@ fun buildRows(snapshot: Snapshot): List<Row> {
             queueItem = null,
             downRate = 0,
             downloading = false,
+            complete = false,
         )
     }
     return rows
@@ -350,15 +357,17 @@ fun subjectProgress(snapshot: Snapshot, rows: List<Row>): Map<String, SubjectPro
 data class MenuDownloads(val fraction: Float?, val stalled: Boolean)
 
 /**
- * Whether a row needs the owner, as the web's Downloads page decides it: any risk but waiting for peers. A row of its own
- * for a problem counts only for a stalled problem about a download this app grabbed ([grabHashes]).
+ * Whether a row needs the owner: any risk but waiting for peers. A finished torrent that Sonarr and Radarr no longer list
+ * is fine whatever its tracker says, as the server never calls a finished torrent stalled. A row of its own for a problem
+ * counts only for a stalled problem about a download this app grabbed ([grabHashes]).
  */
 fun needsAttention(row: Row, grabHashes: Set<String>): Boolean {
     if (row.key.startsWith("problem:")) {
         val problem = row.problems.singleOrNull() ?: return false
         return problem.kind == "stalled" && problem.hash != null && problem.hash in grabHashes
     }
-    return row.status.tone == "risk" && row.status.word != "waiting for peers"
+    return row.status.tone == "risk" && row.status.word != "waiting for peers" &&
+        !(row.status.word == "error" && row.complete && row.queueItem == null)
 }
 
 fun menuDownloads(snapshot: Snapshot): MenuDownloads {

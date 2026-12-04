@@ -285,17 +285,34 @@ class DownloadsModelTest {
         assertEquals(HeadingSentence("", "Nothing downloading."), headingSentence(emptyList()))
     }
 
-    // Offering an action the server cannot take, putting the harmless choice anywhere but first, or a lone harmless
-    // choice, turns this red.
+    // Offering an action the server cannot take, putting the harmless choice anywhere but first, or dropping the harmless
+    // choice when it is the only one, turns this red.
     @Test
     fun okOffersOnlyTheChoicesThatCanWork() {
         val stalled = download(DownloadKind.Stalled, queueId = 5, service = "sonarr", titleId = 4)
         assertEquals(listOf(DownloadChoice.Leave, DownloadChoice.RemoveAndSearch, DownloadChoice.Open), choicesFor(stalled))
         assertEquals(listOf(DownloadChoice.Leave, DownloadChoice.Open), choicesFor(stalled.copy(queueId = null)))
-        assertEquals(emptyList<DownloadChoice>(), choicesFor(stalled.copy(queueId = null, titleId = null)))
+        assertEquals(listOf(DownloadChoice.Leave), choicesFor(stalled.copy(queueId = null, titleId = null)))
         val delayed = stalled.copy(kind = DownloadKind.Delayed)
         assertEquals(listOf(DownloadChoice.KeepWaiting, DownloadChoice.GrabNow, DownloadChoice.Open), choicesFor(delayed))
+        assertEquals(listOf(DownloadChoice.KeepWaiting), choicesFor(delayed.copy(queueId = null, titleId = null)))
         assertEquals(emptyList<DownloadChoice>(), choicesFor(stalled.copy(kind = DownloadKind.Downloading)))
+    }
+
+    // Calling a finished torrent stalled because of what its tracker says, or hiding an unfinished one, turns this red.
+    @Test
+    fun aTrackerMessageMakesOnlyAnUnfinishedOrStillQueuedTorrentStalled() {
+        val timeout = torrent(message = "Tracker: [Timeout was reached]")
+        val unfinished = Snapshot(torrents = listOf(timeout))
+        val stuck = oneOf(unfinished)
+        assertEquals(DownloadKind.Stalled to "Tracker: [Timeout was reached].", stuck.kind to stuck.reason)
+        assertEquals(MenuDownloads(0.4f, true), menuDownloads(unfinished))
+        val recent = Snapshot(torrents = listOf(timeout.copy(complete = true, completedBytes = 1000, finishedAtSeconds = (now - 2 * 3_600_000) / 1000)))
+        assertEquals(DownloadKind.Finished, oneOf(recent).kind)
+        assertFalse(menuDownloads(recent).stalled)
+        val old = Snapshot(torrents = listOf(timeout.copy(complete = true, completedBytes = 1000, finishedAtSeconds = (now - 30 * 3_600_000) / 1000)))
+        assertEquals(emptyList<DownloadItem>(), itemsOf(old))
+        assertEquals(DownloadKind.Stalled, oneOf(recent.copy(queue = listOf(item()))).kind)
     }
 
     // Moving focus to the start, or nowhere, when the focused row goes turns this red.

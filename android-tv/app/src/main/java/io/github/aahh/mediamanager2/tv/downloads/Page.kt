@@ -88,7 +88,7 @@ fun downloadItems(snapshot: Snapshot, titles: Map<String, DownloadTitle>, search
             word == "import blocked" -> DownloadKind.ImportBlocked
             attention -> DownloadKind.Stalled
             word == "importing" || word == "waiting to import" -> DownloadKind.Importing
-            word == "seeding" -> {
+            word == "seeding" || (word == "error" && row.complete) -> {
                 val finished = t?.finishedAtSeconds ?: 0
                 if (finished > 0 && now - finished * 1000 < DAY_MS) DownloadKind.Finished else continue
             }
@@ -287,7 +287,7 @@ fun headingSentence(items: List<DownloadItem>): HeadingSentence {
     return HeadingSentence(problems, rest)
 }
 
-/** What OK on [item] offers, the harmless choice first; empty when there is nothing to choose. */
+/** What OK on [item] offers, the harmless choice first, even when it is the only one; empty for a row that is neither a problem nor delayed. */
 fun choicesFor(item: DownloadItem): List<DownloadChoice> {
     val actionable = item.queueId != null && item.service != null
     val choices = when (item.kind) {
@@ -303,7 +303,7 @@ fun choicesFor(item: DownloadItem): List<DownloadChoice> {
         )
         else -> emptyList()
     }
-    return if (choices.size == 1) emptyList() else choices
+    return choices
 }
 
 /** [items] with those named in [keys] held in that order, and every other item after them in its own order. */
