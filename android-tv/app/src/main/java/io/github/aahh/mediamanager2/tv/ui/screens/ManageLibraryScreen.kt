@@ -145,11 +145,13 @@ fun ManageLibraryScreen(library: LibraryApi, downloads: DownloadsFeed?, onNaviga
     }
     val snapshot = (downloads?.state?.collectAsState()?.value as? DownloadsState.Ready)?.snapshot
     val live = remember(snapshot) { snapshot?.let(::libraryDownloads) ?: emptyMap() }
-    // A title that left the downloads may have its file now, so its chips and marks need a fresh read.
-    val liveKeys = remember { arrayOf<Set<String>>(emptySet()) }
-    LaunchedEffect(live.keys) {
-        if (liveKeys[0].any { it !in live.keys }) reads += 1
-        liveKeys[0] = live.keys
+    // A title that left the downloads, or has fewer episodes downloading, may have a file now: its chips and marks
+    // need a fresh read.
+    val liveCounts = remember(live) { live.mapValues { it.value.episodes } }
+    val lastCounts = remember { arrayOf<Map<String, Int>>(emptyMap()) }
+    LaunchedEffect(liveCounts) {
+        if (lastCounts[0].any { (key, was) -> (liveCounts[key] ?: 0) < was || key !in liveCounts }) reads += 1
+        lastCounts[0] = liveCounts
     }
     val sorted = remember(shown) { shown?.let { sortedLibrary(it.titles) } }
     val view = remember(sorted, live) { sorted?.let { libraryView(it, live) } }
@@ -170,17 +172,16 @@ fun ManageLibraryScreen(library: LibraryApi, downloads: DownloadsFeed?, onNaviga
                 action = retryLabel,
                 onAction = { reads += 1 },
             )
-            shown == null || view == null -> {
-                LibraryHeader(null, picked, chipFocus, ::pick, lineFocus, null)
-                LoadingShapes()
-            }
             bothOut -> EmptyRails("Couldn’t reach Sonarr or Radarr", "Trying again every 30 seconds.", action = retryLabel, onAction = { reads += 1 })
             else -> {
-                val entries = view.chips.getValue(picked)
-                val total = view.chips.getValue(LibraryChip.All).size
-                if (entries.isEmpty()) {
+                // [view] is null during the first read: the header shows no counts over the still card shapes.
+                val entries = view?.chips?.getValue(picked)
+                val total = view?.chips?.getValue(LibraryChip.All)?.size ?: 0
+                if (entries == null) {
+                    LoadingShapes()
+                } else if (entries.isEmpty()) {
                     if (picked == LibraryChip.NeedsAttention && total > 0) {
-                        NothingNeedsAttention(total, takeFocus = !chosenByUser, lineFocus) {
+                        NothingNeedsAttention(total, takeFocus = remember { !chosenByUser || gridFocused[0] }, lineFocus) {
                             picked = LibraryChip.All
                             chosenByUser = false
                         }
@@ -201,9 +202,10 @@ fun ManageLibraryScreen(library: LibraryApi, downloads: DownloadsFeed?, onNaviga
                         }
                     }
                 }
-                // One call site whether the chip is empty or not, so picking an empty chip keeps the focused chip.
-                LibraryHeader(view, picked, chipFocus, ::pick, lineFocus, leftOut)
-                if (entries.isNotEmpty()) {
+                // One call site while loading and after, and whether the chip is empty or not, so the focused chip
+                // keeps focus when the cards arrive or an empty chip is picked.
+                LibraryHeader(view, picked, chipFocus, ::pick, lineFocus, leftOut.takeIf { view != null })
+                if (!entries.isNullOrEmpty()) {
                     key(picked) {
                         PosterGrid(
                             items = entries,

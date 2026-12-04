@@ -48,14 +48,14 @@ import io.github.aahh.mediamanager2.tv.ui.browse.LibraryMark
 /**
  * One Library chip: a 36-high pill with its label, its [count] (left out while loading) and an optional [tag] in
  * `status-stalled`. The [selected] chip has the off-white fill with dark words; focus adds a 3dp white ring outside its
- * edge on the same fill, and the chip does not grow.
+ * edge, changes no fill, and the chip does not grow.
  */
 @Composable
 fun CountChip(label: String, count: String?, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, tag: String? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val ring = animateFocus(focused)
-    val on = selected || focused
+    val on = selected
     Row(
         modifier
             .semantics { this.selected = selected }
