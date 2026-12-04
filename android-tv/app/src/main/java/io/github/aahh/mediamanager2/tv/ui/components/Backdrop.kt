@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.ceil
 import androidx.compose.ui.tooling.preview.Preview
@@ -65,15 +68,40 @@ fun Backdrop(scrim: BackdropScrim, modifier: Modifier = Modifier, image: @Compos
 
 // The [brushes], drawn once into a picture a quarter of the size and stretched over the whole area. Shading full-screen
 // gradients every frame cost the Google TV Streamer's GPU ~26 ms of each 16 ms frame; stretching one small picture costs
-// a fraction of that, and a smooth gradient looks the same stretched.
-internal fun Modifier.scrim(vararg brushes: Brush): Modifier = drawWithCache {
-    val small = IntSize(ceil(size.width / 4).toInt().coerceAtLeast(1), ceil(size.height / 4).toInt().coerceAtLeast(1))
-    val picture = ImageBitmap(small.width, small.height)
-    CanvasDrawScope().draw(this, layoutDirection, Canvas(picture), Size(small.width.toFloat(), small.height.toFloat())) {
-        brushes.forEach { drawRect(it) }
+// a fraction of that, and a smooth gradient looks the same stretched. The picture is kept while the brushes stay equal,
+// so a recomposition of the caller does not draw and upload it again.
+internal fun Modifier.scrim(vararg brushes: Brush): Modifier = this then ScrimElement(brushes.toList())
+
+private data class ScrimElement(val brushes: List<Brush>) : ModifierNodeElement<ScrimNode>() {
+    override fun create() = ScrimNode(brushes)
+
+    override fun update(node: ScrimNode) {
+        node.brushes = brushes
+        node.picture = null
+        node.invalidateDraw()
     }
-    val full = IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())
-    onDrawBehind { drawImage(picture, dstSize = full, filterQuality = FilterQuality.Low) }
+}
+
+private class ScrimNode(var brushes: List<Brush>) : Modifier.Node(), DrawModifierNode {
+    var picture: ImageBitmap? = null
+    private var builtFor = Size.Zero
+
+    override fun ContentDrawScope.draw() {
+        val kept = picture
+        val shown = if (kept != null && size == builtFor) kept else {
+            val small = IntSize(ceil(size.width / 4).toInt().coerceAtLeast(1), ceil(size.height / 4).toInt().coerceAtLeast(1))
+            val built = ImageBitmap(small.width, small.height)
+            CanvasDrawScope().draw(this, layoutDirection, Canvas(built), Size(small.width.toFloat(), small.height.toFloat())) {
+                brushes.forEach { drawRect(it) }
+            }
+            picture = built
+            builtFor = size
+            built
+        }
+        val full = IntSize(ceil(size.width).toInt(), ceil(size.height).toInt())
+        drawImage(shown, dstSize = full, filterQuality = FilterQuality.Low)
+        drawContent()
+    }
 }
 
 @Preview(widthDp = 480, heightDp = 270)
