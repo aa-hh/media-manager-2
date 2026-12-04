@@ -6,6 +6,7 @@ import io.github.aahh.mediamanager2.tv.api.ServerClient
 import io.github.aahh.mediamanager2.tv.api.ServerCookieJar
 import io.github.aahh.mediamanager2.tv.log.LogBuffer
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
@@ -21,12 +22,14 @@ class AppSession(context: Context) {
 
     val log = LogBuffer(File(context.filesDir, "logs"))
 
-    // Path and status only: never the query, headers or body. Pictures and cancelled requests are left out.
+    // Path and status only: never the query, headers or body. Pictures, cancelled requests and requests to any other
+    // host (posters straight from TMDB or TheTVDB go through this client too) are left out.
     private val http = OkHttpClient.Builder()
         .addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
-            val quiet = path.startsWith("/api/images")
+            val server = address?.toHttpUrlOrNull()?.host
+            val quiet = path.startsWith("/api/images") || (server != null && request.url.host != server)
             val response = try {
                 chain.proceed(request)
             } catch (e: IOException) {

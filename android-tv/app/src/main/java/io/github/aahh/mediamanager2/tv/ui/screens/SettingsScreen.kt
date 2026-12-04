@@ -44,7 +44,9 @@ import io.github.aahh.mediamanager2.tv.ui.components.SettingsRow
 import io.github.aahh.mediamanager2.tv.ui.components.TvButton
 import io.github.aahh.mediamanager2.tv.ui.components.TvDialog
 import io.github.aahh.mediamanager2.tv.ui.components.TvText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Settings: Playback (subtitle size, audio and subtitle language, default quality), Account (Log out), App (App details),
@@ -82,7 +84,8 @@ fun SettingsScreen(
     fun sendLogs() {
         logs = LogsState.Sending
         scope.launch {
-            val result = auth.sendLog(versionName, log.snapshot())
+            // Reading the log waits on the file lock a network thread may hold, so it stays off the main thread.
+            val result = auth.sendLog(versionName, withContext(Dispatchers.IO) { log.snapshot() })
             val reference = (result as? ApiResult.Ok)?.value?.reference
             logs = if (reference != null) LogsState.Sent(reference) else LogsState.NotSent(cantReach = result is ApiResult.Failed)
         }
