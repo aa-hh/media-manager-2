@@ -47,7 +47,7 @@ import kotlinx.coroutines.sync.withPermit
  * Home, where the app opens: the Plex rows (Not watched yet first, then Continue watching, Recently added TV, Recently
  * added films, Playlists), then the Trakt rows. Every row drives the top of the page (the picture, logo, facts and
  * summary follow the focused card), and no card has text under it. A row that failed or is empty is hidden; with no
- * rows at all the page says so and offers Discover. FINAL frames: T03d A1, T03a A6 (rails scrolled), T03a A2 and T03d C6 (the side
+ * rows at all the page says so and offers Discover. FINAL frames: T03d A1, T03a A6 (rails scrolled), T04 (the side
  * menu, in Navigation.kt).
  */
 @Composable
