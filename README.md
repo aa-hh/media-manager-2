@@ -138,7 +138,10 @@ within five minutes. The database holds every saved credential, so backups are
 always encrypted. The app makes the restore key and shows it once, with Copy
 and Download buttons. It keeps only the half that locks backups, so without your
 copy no backup can be read, and the wizard won't finish setup until you've
-saved it. See [Backups](#backups-optional).
+saved it. See [Backups](#backups-optional). The Trakt watchlist also needs the
+Trakt app's Client Secret, saved with
+`node dist/server/cli.js settings set credentials trakt.clientSecret`. The Trakt
+app's redirect address must be `urn:ietf:wg:oauth:2.0:oob`.
 
 The last screen has a search box ("Find something to watch"), so your first
 action is adding a title.

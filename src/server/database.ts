@@ -440,6 +440,8 @@ export const applicationMigrations = [
     subject TEXT PRIMARY KEY,
     seen_at INTEGER NOT NULL
   ) STRICT;`,
+  // The saved copy of each watchlist, one row per title in the order its source lists them.
+  `CREATE TABLE watchlist_items (source TEXT NOT NULL CHECK (source IN ('trakt', 'letterboxd')), position INTEGER NOT NULL, type TEXT NOT NULL CHECK (type IN ('movie', 'tv')), tmdb_id INTEGER, imdb_id TEXT, tvdb_id INTEGER, title TEXT, year INTEGER, listed_at INTEGER, PRIMARY KEY (source, position)) STRICT;`,
 ] as const;
 
 class DatabaseError extends Error {}
