@@ -277,6 +277,7 @@ internal fun AddStep(
         requesters = requesters,
         onFocused = { focused = it },
         onMonitor = {
+            failure = null
             val at = choices.indexOfFirst { it.first == monitor }
             monitor = choices[(at + 1) % choices.size].first
         },

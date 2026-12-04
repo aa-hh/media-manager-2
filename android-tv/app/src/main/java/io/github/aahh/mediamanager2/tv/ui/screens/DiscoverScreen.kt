@@ -113,7 +113,9 @@ fun DiscoverScreen(browse: BrowseApi, library: LibraryApi, downloads: DownloadsF
                 onChanged = { reads += 1 },
                 heroFor = { item -> Hero((item as? RailItem.Found)?.result?.title.orEmpty(), "", null, null, null) },
                 heroes = heroes,
-                top = { item -> if (item is RailItem.Found) DiscoverTop(item, details, detailsFor, addOpen = adding != null) },
+                // While the add step is open the words stay on the title being added: a row that finishes loading
+                // above can move another card under the page's saved place.
+                top = { item -> (step ?: item as? RailItem.Found)?.let { DiscoverTop(it, details, detailsFor, addOpen = step != null) } },
                 inPlaceOfRows = if (step == null) {
                     null
                 } else {
