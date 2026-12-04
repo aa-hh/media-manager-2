@@ -24,6 +24,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.unit.dp
 import io.github.aahh.mediamanager2.tv.api.ApiResult
 import io.github.aahh.mediamanager2.tv.api.LibraryApi
@@ -187,7 +190,8 @@ private fun LibraryTabRow(tabs: List<LibraryTab>, inUse: LibraryTab, focus: Focu
         Modifier
             .padding(start = 108.dp, top = 27.dp)
             .focusProperties { onEnter = { focus.requestFocus() } }
-            .focusGroup(),
+            .focusGroup()
+            .onKeyEvent { it.key == Key.DirectionUp },
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         for (tab in tabs) {
