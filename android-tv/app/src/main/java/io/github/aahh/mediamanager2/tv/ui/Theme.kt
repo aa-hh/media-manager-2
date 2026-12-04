@@ -97,9 +97,11 @@ object Tokens {
     val statusBlocked = Color(0xFFE0433A)
 
     // Not in globals.css. The sign-in page's own ground and scrim colour (`SignIn.tsx` writes it inline), and the
-    // resting border of the TV Design Kit text field as restyled in T03c.
+    // resting border of the TV Design Kit text field as restyled in T03c. Not in the dark palette: the light theme's
+    // `destructive`, for the Downloads ring on the side menu's off-white item.
     val signInGround = Color(0xFF07080B)
     val fieldBorder = Color(0xFF858C99)
+    val destructiveOnLight = Color(0xFFCC1F17)
 }
 
 private val colorScheme = darkColorScheme(

@@ -53,6 +53,15 @@ internal object TvText {
     val settingsValue = ui(FontWeight.Normal, 13, 16)
     val settingsFactLabel = ui(FontWeight.SemiBold, 13, 16)
     val settingsFact = ui(FontWeight.Normal, 15, 19)
+    val downloadsHeading = ui(FontWeight.Bold, 22, 28)
+    val downloadsProblemTitle = ui(FontWeight.SemiBold, 18, 22)
+    val downloadsLine = ui(FontWeight.Normal, 14, 17)
+    val downloadsKey = ui(FontWeight.Bold, 11, 14)
+    val downloadsGroup = ui(FontWeight.SemiBold, 14, 17)
+    val downloadsChoice = ui(FontWeight.SemiBold, 17, 22)
+    val downloadsChoiceLine = ui(FontWeight.Normal, 14, 18)
+    val downloadsQuestion = ui(FontWeight.SemiBold, 18, 24)
+    val downloadsBody = ui(FontWeight.Normal, 16, 22)
 
     /** Barlow Semi Condensed 600, for counts and percentages. */
     fun number(size: Int) = TextStyle(fontFamily = Fonts.data, fontWeight = FontWeight.SemiBold, fontSize = size.sp, lineHeight = 16.sp)
