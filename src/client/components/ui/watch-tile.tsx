@@ -20,7 +20,6 @@ type WatchTileProps = ComponentProps<'a'> & {
 function WatchTile({ poster, title, status, watched, className, ...props }: WatchTileProps) {
   return (
     <a
-      aria-label={status === undefined ? title : `${title}, ${status}`}
       className={cn('group flex w-42 flex-col gap-2 outline-none max-lg:w-30', className)}
       {...props}
     >
@@ -49,7 +48,7 @@ function WatchTile({ poster, title, status, watched, className, ...props }: Watc
         <span aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-md ring-1 ring-foreground/10 ring-inset group-hover:ring-foreground/35" />
       </span>
       <span className="flex flex-col gap-0.5 text-sm leading-4.5 max-lg:text-[13px] max-lg:leading-4">
-        {status !== undefined && <span className="truncate font-data font-semibold text-foreground">{status}</span>}
+        {/* The title comes first in the page so the link reads title then status; order-first draws the status above it. */}
         <span
           className={cn(
             'line-clamp-2 min-h-9 font-ui transition-opacity duration-(--duration-fast) ease-out [overflow-wrap:anywhere] max-lg:min-h-8',
@@ -60,6 +59,7 @@ function WatchTile({ poster, title, status, watched, className, ...props }: Watc
         >
           {title}
         </span>
+        {status !== undefined && <span className="order-first truncate font-data font-semibold text-foreground">{status}</span>}
       </span>
     </a>
   );

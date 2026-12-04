@@ -171,7 +171,8 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
           </form>
         )}
         nav={navItems.map((item) => {
-          const current = pathname.startsWith(item.path);
+          // Until Home takes over '/', the app opens on the library there, so Library stays lit.
+          const current = pathname.startsWith(item.path) || (item.path === '/library' && pathname === '/');
           return (
             <AppBarNavItem
               key={item.path}
