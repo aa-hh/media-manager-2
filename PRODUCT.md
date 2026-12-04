@@ -57,7 +57,7 @@ First version, as agreed on the Linear map ([Map: first version of media-manager
 15. Monitored state is visible on every show, season and episode row, with a mixed state for a season that is partly monitored, and can be toggled on the row.
 16. Episode and movie rows carry Search automatically and Pick a release directly. Versions and history open on request; nothing in the grab path needs a side panel.
 
-Images and descriptions come only from Sonarr and Radarr: one poster and one backdrop per title, plus season posters and episode images. The one exception is TMDB, which may supply them for Discover and title pages.
+Images and descriptions come only from Sonarr and Radarr: one poster and one backdrop per title, plus season posters and episode images. The exceptions: TMDB may supply them for Discover and title pages, and the watch screens also show title logos, cast photos, rating sites' logos and TMDB pictures of the show.
 
 Terminology: use the words in `CONTEXT.md` exactly. "Release" always means a torrent, never a release date.
 
@@ -77,7 +77,7 @@ None. There are no screenshots, users, testimonials or data to show; future work
 2. Never risk a hit and run. When in doubt, keep seeding.
 3. Show the real state, live. Status comes from rTorrent itself, not a stale summary.
 4. Fix it, then tell. Automation handles routine failures on its own and records what it did; only what it can't fix asks for attention.
-5. Power over hand-holding. Dense, precise information for someone who knows Sonarr, Radarr and torrents.
+5. Power over hand-holding on the management side. Dense, precise information for someone who knows Sonarr, Radarr and torrents.
 
 ## Accessibility & Inclusion
 

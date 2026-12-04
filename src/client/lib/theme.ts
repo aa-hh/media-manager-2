@@ -14,14 +14,33 @@ export const readThemeChoice = (): ThemeChoice => {
   return 'system';
 };
 
+const applyChoice = (choice: ThemeChoice) => {
+  const dark = choice === 'dark' || (choice === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+};
+
 export const writeThemeChoice = (choice: ThemeChoice) => {
   try {
     if (choice === 'system') window.localStorage.removeItem(KEY);
     else window.localStorage.setItem(KEY, choice);
   } catch { /* the choice lasts until the page reloads */ }
-  const dark = choice === 'dark' || (choice === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  applyChoice(choice);
   syncDesktopTheme(choice);
+};
+
+/**
+ * Dark while a watch screen is mounted, whatever the saved choice; the returned function puts the saved choice back.
+ * index.html's system-change listener leaves the page alone while data-theme-forced is set. The desktop window keeps the
+ * saved choice: only the page turns dark.
+ */
+export const forceDarkTheme = () => {
+  const root = document.documentElement;
+  root.dataset.themeForced = 'dark';
+  root.dataset.theme = 'dark';
+  return () => {
+    delete root.dataset.themeForced;
+    applyChoice(readThemeChoice());
+  };
 };
 
 /**

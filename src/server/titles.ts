@@ -327,7 +327,7 @@ export const createTitleCache = (options: {
 };
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/';
-const TMDB_IMAGE_SIZES = new Set(['w342', 'w1280', 'w1920_and_h800_multi_faces']);
+const TMDB_IMAGE_SIZES = new Set(['w185', 'w342', 'w1280', 'w1920_and_h800_multi_faces']);
 const TMDB_IMAGE_FILE = /^[A-Za-z0-9]+\.(jpg|png)$/;
 // TMDB's terms cap how long a copy may be kept at six months; 180 days stays inside that.
 const TMDB_IMAGE_MAX_AGE_MS = 180 * 24 * 60 * 60_000;
@@ -337,7 +337,7 @@ export const IMAGE_SWEEP_INTERVAL_MS = 24 * 60 * 60_000;
 
 type StoredImage = { path: string; contentType: string; etag: string };
 
-// Our copies of TMDB posters and backdrops, fetched on first request. Cast photos stay TMDB links.
+// Our copies of TMDB posters, backdrops and cast photos, fetched on first request.
 export const createTmdbImages = (options: {
   database: DatabaseSync;
   imageDirectory: string;
