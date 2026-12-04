@@ -29,7 +29,7 @@ data class TvCounts(val episodeFileCount: Int, val episodeCount: Int, val totalE
 @Serializable
 data class MovieFlags(val hasFile: Boolean, val isAvailable: Boolean)
 
-/** One card of `GET /api/library/titles`. `type` is `tv` or `movie`. */
+/** One card of `GET /api/library/titles`. `type` is `tv` or `movie`; `status` is Sonarr's or Radarr's, null from an older server. */
 @Serializable
 data class LibraryTitle(
     val type: String,
@@ -44,6 +44,7 @@ data class LibraryTitle(
     val tv: TvCounts? = null,
     val movie: MovieFlags? = null,
     val watch: TitleWatch? = null,
+    val status: String? = null,
 )
 
 @Serializable
@@ -73,9 +74,15 @@ data class LibraryWatch(
     val recentlyAddedFilms: List<RecentlyAddedItem> = emptyList(),
 )
 
-/** `GET /api/library/titles`. */
 @Serializable
-data class LibraryTitles(val titles: List<LibraryTitle>, val watch: LibraryWatch)
+data class ServiceOutcome(val kind: String)
+
+@Serializable
+data class LibraryServices(val sonarr: ServiceOutcome? = null, val radarr: ServiceOutcome? = null)
+
+/** `GET /api/library/titles`; `services` says whether Sonarr and Radarr answered, null from an older server. */
+@Serializable
+data class LibraryTitles(val titles: List<LibraryTitle>, val watch: LibraryWatch, val services: LibraryServices? = null)
 
 /** A Plex item to play, from a title's detail reply. */
 @Serializable
@@ -238,8 +245,8 @@ private data class MonitorSeries(val seriesId: Int, val monitored: Boolean, val 
 @Serializable
 private data class MonitorMovie(val movieId: Int, val monitored: Boolean, val service: String = "radarr", val kind: String = "movie")
 
-/** The library routes the TV's Home, TV, Films, title pages and list pages read. */
-class LibraryApi(private val client: ServerClient) {
+/** The library routes the TV's Home, TV, Films, title pages and list pages read; [client] is visible so a page can tell which server a kept reply came from. */
+class LibraryApi(internal val client: ServerClient) {
     suspend fun titles(): ApiResult<LibraryTitles> = client.get("/api/library/titles", LibraryTitles.serializer())
 
     suspend fun series(id: Int): ApiResult<SeriesDetail> = client.get("/api/library/series/$id", SeriesDetail.serializer())

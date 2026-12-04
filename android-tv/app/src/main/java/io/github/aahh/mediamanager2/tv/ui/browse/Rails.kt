@@ -285,7 +285,7 @@ private fun continueLine(title: LibraryTitle, episode: EpisodeRef?, offsetMs: Lo
     return listOfNotNull(where, left).joinToString(" · ").ifEmpty { typeAndYear(title.type == "tv", title.year) }
 }
 
-private fun fraction(offsetMs: Long?, durationMs: Long?): Float? =
+internal fun fraction(offsetMs: Long?, durationMs: Long?): Float? =
     if (offsetMs != null && durationMs != null && durationMs > 0 && offsetMs > 0) (offsetMs.toFloat() / durationMs).coerceIn(0f, 1f) else null
 
 private fun MutableList<Rail>.addRail(key: String, label: String, items: List<RailItem>) {

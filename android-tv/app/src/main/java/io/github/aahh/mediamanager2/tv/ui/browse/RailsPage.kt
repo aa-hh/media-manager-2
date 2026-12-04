@@ -169,7 +169,7 @@ fun RailsPage(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun rememberEdgeSpec(start: Dp, end: Dp): BringIntoViewSpec {
+internal fun rememberEdgeSpec(start: Dp, end: Dp): BringIntoViewSpec {
     val density = LocalDensity.current
     return remember(density, start, end) {
         val before = with(density) { start.toPx() }
@@ -214,6 +214,7 @@ internal fun RailCard(
     modifier: Modifier,
     width: Dp = 104.dp,
     caption: Boolean = true,
+    downloadingPercent: Int? = null,
 ) {
     when (item) {
         is RailItem.Title -> {
@@ -232,6 +233,7 @@ internal fun RailCard(
                 played = watched && !item.inContinueWatching,
                 unwatched = if (item.inContinueWatching) 0 else unwatched(title.watch),
                 watchProgress = item.progress,
+                downloadingPercent = downloadingPercent,
                 caption = caption,
             ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize()) }
         }
