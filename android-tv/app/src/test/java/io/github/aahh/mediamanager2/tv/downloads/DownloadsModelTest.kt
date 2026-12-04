@@ -154,6 +154,30 @@ class DownloadsModelTest {
         assertNull(films[8])
     }
 
+    // Reading a seeding torrent as a download, a blocked import or an errored torrent as fine, or the calmer episode's
+    // state for a show turns this red.
+    @Test
+    fun aTitlesLibraryDownloadSaysItsMostUrgentState() {
+        fun film(state: LibraryDownloadState, percent: Int?, id: Int = 7) = mapOf("radarr:$id" to LibraryDownload(state, percent, 0))
+        val done = torrent(completedBytes = 1000, complete = true)
+        assertEquals(film(LibraryDownloadState.Downloading, 40), libraryDownloads(Snapshot(listOf(torrent()), listOf(item()))))
+        assertEquals(film(LibraryDownloadState.Stalled, 40), libraryDownloads(Snapshot(listOf(torrent()), listOf(item()), problems = listOf(problem()))))
+        assertEquals(film(LibraryDownloadState.Stalled, 40), libraryDownloads(Snapshot(listOf(torrent(message = "Tracker gone")), listOf(item()))))
+        assertEquals(film(LibraryDownloadState.Blocked, 100), libraryDownloads(Snapshot(listOf(done), listOf(item(trackedState = "importBlocked")))))
+        assertEquals(film(LibraryDownloadState.Adding, 100), libraryDownloads(Snapshot(listOf(done), listOf(item(trackedState = "importing")))))
+        assertEquals(emptyMap<String, LibraryDownload>(), libraryDownloads(Snapshot(listOf(done), listOf(item()))))
+        val delayed = item(queueId = 6, downloadId = null, movieId = 8, status = "delay")
+        assertEquals(film(LibraryDownloadState.Waiting, null, id = 8), libraryDownloads(Snapshot(queue = listOf(delayed))))
+
+        val otherHash = "EF".repeat(20)
+        val show = Snapshot(
+            torrents = listOf(torrent(), torrent(hash = otherHash, completedBytes = 800)),
+            grabs = listOf(Grab(hash, "sonarr", episodeIds = listOf(11, 12), seriesId = 5), Grab(otherHash, "sonarr", episodeIds = listOf(14), seriesId = 5)),
+            problems = listOf(problem(id = 2, subject = ProblemSubject("torrent", null, otherHash), hash = otherHash)),
+        )
+        assertEquals(mapOf("sonarr:5" to LibraryDownload(LibraryDownloadState.Stalled, 80, 3)), libraryDownloads(show))
+    }
+
     // Counting a finished, paused or gone torrent in the side menu's ring, or missing an open stalled problem, turns this red.
     @Test
     fun theSideMenuRingSumsOnlyRunningDownloadsAndMarksAStall() {

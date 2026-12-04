@@ -513,7 +513,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
   - `Theme.kt` copies every dark token from `src/client/globals.css` into tv-material `darkColorScheme` plus a token object, same names in camelCase.
   - One route per FINAL frame. Each stub has its final signature.
   - Routing: no address → Address; no session → LinkCode; else Home. A later 401 → LinkCode.
-  - Side menu (rebuilt from T04 on 17 Nov): Search, Discover; under "Watch": Home, Films, TV, Calendar; under "Manage": Library, Downloads, Settings. Narrow at rest on every main page; it opens over the page with focus on Home. Library has no page yet: its row takes focus and OK does nothing. Downloads opens the Downloads page (T36). Plex lists are reached from Home's Playlists row. Back never opens the menu: it closes an open menu, returns from a main page to Home, and on Home leaves the app. The app opens on Home.
+  - Side menu (rebuilt from T04 on 17 Nov): Search, Discover; under "Watch": Home, Films, TV, Calendar; under "Manage": Library, Downloads, Settings. Narrow at rest on every main page; it opens over the page with focus on Home. Downloads opens the Downloads page (T36). Plex lists are reached from Home's Playlists row. Back never opens the menu: it closes an open menu, returns from a main page to Home, and on Home leaves the app. The app opens on Home.
   - Routes for Home, TV, Films, Search, Discover, a Plex list (by id) and Settings, plus the title pages.
   - Log out (from Settings) goes to Address with the old address filled in and focus on Continue. There is no other address-change route.
   - Back goes back one screen: with the menu open it closes the menu, on a main page it returns to Home, and on Home it leaves the app. Back never opens the menu. Holding Back goes to Home from any signed-in page but the player, and does nothing on Home. It works on Android 15 and older; from Android 16 the system hands the app one Back on release, so a hold acts as one press.
@@ -699,6 +699,15 @@ The owner added these during the TV design work. Scope and the owner's answers: 
 - **What:** Built from T08 · Calendar on Home's rows page (`HomeRowsPage`). One read of `GET /api/library/calendar` for the seven days before today and the 21 from today; posters from `/api/library/titles`, logos and pictures from `/api/library/heroes`, download percent from T26's feed. One row per day, This past week above Today, a line of day names over the open row, one tag per card. View only: OK opens the show's or film's page. The last reply is kept in memory, so Back from a title page is instant. No server change.
 - **Kind:** new-code · **Depends on:** T16a, T26
 - **Verify:** `sh scripts/android-tv.sh test` and `build` green; the on-TV checks in the pull request.
+
+**T35 · Library page** (AA-402)
+- **Files:** new `…/tv/ui/screens/ManageLibraryScreen.kt`, `…/tv/ui/browse/ManageLibrary.kt`, `…/tv/ui/components/Library.kt`; `PosterGrid.kt`, `…/tv/downloads/Model.kt`, `Navigation.kt`; tests in `RailsTest.kt` and `DownloadsModelTest.kt`.
+- **What:** From the Figma section T07 · Library (176:53345; not this plan's T07). The side menu's Library row opens the management view of every title, films and shows together: five chips with counts (Needs attention, Downloading, Not out yet, Not monitored, All) over T16b's grid at six columns, one line describing whatever has focus, and one mark per card. It opens on Needs attention. OK picks a chip; OK on a card opens its title page; the page has no actions of its own.
+- **As built (Dec 2026):** everything comes from `/api/library/titles` and T26, with no server change. That reply has no dates, sort title or per-season counts, so the Not out yet mark is an empty date tile and its line says "Not out yet"; Not out yet holds films Radarr calls not available and shows Sonarr calls upcoming; a missing line counts episodes, not seasons; All sorts by title. A stalled or blocked download says "the Downloads page says why" in place of a reason.
+- **Tests:** which chip holds which title and in what order; the stalled tag; one mark per card; the line's wording; a title's download state.
+- **Kind:** new-code · **Depends on:** T16b, T26
+- **Model:** Opus. **Effort:** high.
+- **Verify:** `sh scripts/android-tv.sh test` green.
 
 **T36 · Downloads page**
 - **Files:** new `…/tv/ui/screens/DownloadsScreen.kt`, `…/tv/ui/components/Downloads.kt`, `…/tv/downloads/Page.kt`, `…/tv/api/Queue.kt`, with tests.

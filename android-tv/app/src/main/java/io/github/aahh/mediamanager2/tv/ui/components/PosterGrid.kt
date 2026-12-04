@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import io.github.aahh.mediamanager2.tv.ui.AppTheme
@@ -66,8 +67,10 @@ private class CellBounds : BringIntoViewResponder {
 /**
  * A grid of poster cards, five to a row. Place it with its top at y 62: the first row lands at y 83, columns 127 wide and
  * 20 apart from x 120, rows 27.5 apart (218 from top to top). Two whole rows show with the top 21 of the third, and the
- * grid moves one whole row at a time, so rows rest at y 83 and y 301. [card] draws each item and must apply the modifier
- * it is given; the grid knows nothing about what the cards show.
+ * grid moves one whole row at a time, so rows rest at y 83 and y 301. These numbers are the defaults of [columns],
+ * [columnGap], [rowGap], [contentPadding] and [keepClearBelow]; a [keepClearBelow] taller than the grid lines the focused
+ * row up on the top padding every time. [card] draws each item and must apply the modifier it is given; the grid knows
+ * nothing about what the cards show.
  *
  * Focus: the grid remembers the last focused card across leaving the page, and focus coming into the grid lands on that
  * card (the first card the first time). When the list changes and drops the focused card, focus moves to the card that
@@ -83,6 +86,11 @@ fun <T> PosterGrid(
     modifier: Modifier = Modifier,
     takeFocus: Boolean = false,
     onEmptied: () -> Unit = {},
+    columns: Int = 5,
+    columnGap: Dp = 20.dp,
+    rowGap: Dp = 27.5.dp,
+    contentPadding: PaddingValues = PaddingValues(start = 120.dp, top = 21.dp, end = 125.dp, bottom = 48.dp),
+    keepClearBelow: Dp = 48.5.dp,
     card: @Composable (item: T, modifier: Modifier) -> Unit,
 ) {
     val state = rememberLazyGridState()
@@ -121,14 +129,14 @@ fun <T> PosterGrid(
     }
     LaunchedEffect(emptied) { if (emptied > 0) onEmptied() }
 
-    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeSpec(start = 21.dp, end = 48.5.dp)) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeSpec(start = contentPadding.calculateTopPadding(), end = keepClearBelow)) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(5),
+            columns = GridCells.Fixed(columns),
             modifier = modifier.onFocusChanged { holdsFocus[0] = it.hasFocus }.focusRestorer(entry),
             state = state,
-            contentPadding = PaddingValues(start = 120.dp, top = 21.dp, end = 125.dp, bottom = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalArrangement = Arrangement.spacedBy(27.5.dp),
+            contentPadding = contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(columnGap),
+            verticalArrangement = Arrangement.spacedBy(rowGap),
         ) {
             itemsIndexed(items, key = { _, item -> key(item) }) { index, item ->
                 val itemKey = key(item)
@@ -143,7 +151,7 @@ fun <T> PosterGrid(
                         }
                     }
                     .then(if (itemKey == entryKey) Modifier.focusRequester(entry) else Modifier)
-                    .then(if (index % 5 == 0) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
+                    .then(if (index % columns == 0) Modifier.focusProperties { left = FocusRequester.Cancel } else Modifier)
                 card(item, cardModifier)
             }
         }
