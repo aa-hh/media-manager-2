@@ -7157,6 +7157,127 @@ test('title details, episodes and images are cached from Sonarr and Radarr and k
     const names = database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(({ name }) => name);
     for (const name of ['titles', 'episodes', 'title_images']) assert.ok(names.includes(name), name);
   });
+
+  const searchIndexUrl = new URL('../dist/server/searchIndex.js', import.meta.url).href;
+  const withSearchIds = (fake) => {
+    fake.sonarr.state.series[0].tvdbId = 101;
+    fake.sonarr.state.series[1].tvdbId = 102;
+    fake.radarr.state.movies[0].tmdbId = 207;
+    fake.radarr.state.movies[1].tmdbId = 208;
+  };
+  const searchKeys = (findCandidates, database, text) => findCandidates(database, text).map(({ key }) => key).sort();
+
+  // Not indexing in upsertTitle, keeping a renamed title's old names, or leaving index rows after deleteTitle turns this red.
+  await t.test('the search index follows titles as they are written, renamed and deleted', async () => {
+    const { findCandidates } = await import(searchIndexUrl);
+    const { cache, clock, database, fake } = setup();
+    withSearchIds(fake);
+    await cache.reconcile();
+    const keys = (text) => searchKeys(findCandidates, database, text);
+    assert.deepEqual(keys('and'), ['tvdb:101']);
+    assert.deepEqual(keys('sev'), ['tvdb:102']);
+    assert.deepEqual(keys('du'), ['tmdb:207']);
+    assert.deepEqual(keys('arr'), ['tmdb:208']);
+    const [andor] = findCandidates(database, 'andor');
+    assert.deepEqual([andor.owned, andor.type, andor.service, andor.libraryId, andor.sortTitle], [true, 'tv', 'sonarr', 1, 'andor']);
+
+    fake.sonarr.state.series[0].title = 'Cassian';
+    clock.value += 60_000;
+    await cache.reconcile();
+    // 'cass' is a word prefix; 'ssian' and 'ndor' sit inside a word, so only the trigram query can find them.
+    assert.deepEqual(keys('cass'), ['tvdb:101']);
+    assert.deepEqual(keys('ssian'), ['tvdb:101']);
+    assert.deepEqual(keys('andor'), []);
+    assert.deepEqual(keys('ndor'), []);
+
+    fake.sonarr.state.series = fake.sonarr.state.series.filter((item) => item.id !== 2);
+    clock.value += 60_000;
+    await cache.reconcile();
+    assert.deepEqual(keys('sev'), []);
+    assert.equal(database.prepare("SELECT count(*) AS n FROM search_titles WHERE service = 'sonarr' AND library_id = 2").get().n, 0);
+    assert.equal(database.prepare("SELECT count(*) AS n FROM search_names WHERE title_key = 'tvdb:102'").get().n, 0);
+  });
+
+  // Skipping the startup rebuild of an empty index, rebuilding when nothing changed, or ignoring a changed index version turns this red.
+  await t.test('the search index is rebuilt at startup only when it is empty or out of date', async () => {
+    const { findCandidates, rebuildSearchIndexIfNeeded } = await import(searchIndexUrl);
+    const { setPreference } = await import(preferencesModuleUrl);
+    const { cache, database, fake } = setup();
+    withSearchIds(fake);
+    await cache.reconcile();
+    const keys = (text) => searchKeys(findCandidates, database, text);
+    const nameIds = () => database.prepare('SELECT id FROM search_names ORDER BY id').all().map(({ id }) => id);
+    database.exec('DELETE FROM search_names; DELETE FROM search_titles;');
+    assert.deepEqual(keys('and'), []);
+    rebuildSearchIndexIfNeeded(database);
+    assert.deepEqual([keys('and'), keys('sev'), keys('du'), keys('arr')], [['tvdb:101'], ['tvdb:102'], ['tmdb:207'], ['tmdb:208']]);
+
+    // A rebuild empties search_names, so SQLite hands out the same ids again; the connection's write count tells the calls apart.
+    const writes = () => database.prepare('SELECT total_changes() AS n').get().n;
+    const before = nameIds();
+    assert.ok(before.length > 0);
+    const writesBefore = writes();
+    rebuildSearchIndexIfNeeded(database);
+    assert.deepEqual(nameIds(), before);
+    assert.equal(writes(), writesBefore);
+
+    setPreference(database, 'search.indexVersion', 'older');
+    const writesBeforeRebuild = writes();
+    rebuildSearchIndexIfNeeded(database);
+    assert.ok(writes() > writesBeforeRebuild);
+    assert.deepEqual(keys('and'), ['tvdb:101']);
+  });
+
+  // Letting the index migration touch the titles table, or filling the search tables in the migration itself, turns this red.
+  await t.test('the search index migration keeps titles and leaves the index to the startup rebuild', async () => {
+    const { migrateDatabase } = await import(databaseModuleUrl);
+    const { findCandidates, rebuildSearchIndexIfNeeded } = await import(searchIndexUrl);
+    const searchTables = applicationMigrations.findIndex((migration) => migration.includes('CREATE TABLE search_titles'));
+    assert.ok(searchTables > 0);
+    const database = new DatabaseSync(':memory:');
+    t.after(() => database.close());
+    migrateDatabase(database, applicationMigrations.slice(0, searchTables));
+    database.prepare('INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run('radarr', 9, 'Amélie', 2001, JSON.stringify({ id: 9, title: 'Amélie', year: 2001, tmdbId: 194 }), 'print', 5);
+    migrateDatabase(database, applicationMigrations);
+    const count = (table) => database.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
+    assert.deepEqual([count('titles'), count('search_titles'), count('search_names')], [1, 0, 0]);
+    rebuildSearchIndexIfNeeded(database);
+    assert.deepEqual(searchKeys(findCandidates, database, 'ame'), ['tmdb:194']);
+  });
+});
+
+// Changing how accents, "&" or punctuation are cleaned, turning "I" into "1", or dropping a name's digit, article-free or
+// space-free form or its weight turns this red.
+test('search text is cleaned the same way for names and typed text', async () => {
+  const { cleanSearchText, searchInputs } = await import(new URL('../dist/server/searchIndex.js', import.meta.url).href);
+  // Each row: typed text and its cleaned form, or a record with names that must be present (with weight) or absent.
+  const cases = [
+    { text: 'Amélie', cleaned: 'amelie' },
+    { text: 'Spider-Man: No Way Home', cleaned: 'spider man no way home' },
+    { text: 'Fast & Furious', cleaned: 'fast and furious' },
+    { service: 'radarr', record: { title: 'Rocky II' }, present: { 'rocky ii': 1, 'rocky 2': 1, rockyii: 1, rocky2: 1 }, absent: [] },
+    { service: 'radarr', record: { title: 'I, Robot' }, present: { 'i robot': 1 }, absent: ['1 robot'] },
+    { service: 'sonarr', record: { title: 'The Office' }, present: { 'the office': 1, office: 1, theoffice: 1 }, absent: [] },
+    // Reading the Roman numeral table's inherited properties, so "constructor" becomes Object's source text, turns this row red.
+    { service: 'radarr', record: { title: 'The Constructor' }, present: { 'the constructor': 1 }, absent: [], noneContain: 'function' },
+    {
+      service: 'radarr',
+      record: { title: 'Amélie', originalTitle: 'Le Fabuleux Destin d\'Amélie Poulain', alternateTitles: ['Amelie from Montmartre'] },
+      present: { amelie: 1, 'le fabuleux destin d amelie poulain': 0.9, 'fabuleux destin d amelie poulain': 0.9, 'amelie from montmartre': 0.7 },
+      absent: [],
+    },
+  ];
+  for (const row of cases) {
+    if (row.text !== undefined) {
+      assert.equal(cleanSearchText(row.text), row.cleaned, row.text);
+      continue;
+    }
+    const names = new Map(searchInputs(row.service, row.record).names.map(({ name, weight }) => [name, weight]));
+    for (const [name, weight] of Object.entries(row.present)) assert.equal(names.get(name), weight, `${row.record.title}: ${name}`);
+    for (const name of row.absent) assert.equal(names.has(name), false, `${row.record.title}: ${name}`);
+    if (row.noneContain !== undefined) assert.deepEqual([...names.keys()].filter((name) => name.includes(row.noneContain)), [], row.record.title);
+  }
 });
 
 // Sending the Plex token to the page, fetching the collage again while the list is unchanged, keeping an old picture after
@@ -9481,6 +9602,102 @@ test('operator command stores settings from stdin and checks connections without
   assert.equal(relisted.stdout.split('\n').includes('credentials plex.token'), false);
 });
 
+// Sorting owned titles above titles that match more typed words, dropping the typo allowance or granting it under four letters, ignoring a name's weight or a release date, or keeping an unexplained title that has no service position breaks search ranking.
+test('search ranking orders by words matched, then owned, then score', async () => {
+  const { rankSearch } = await import(new URL('../dist/server/searchRanking.js', import.meta.url).href);
+  const day = 24 * 60 * 60 * 1000;
+  const now = Date.parse('2026-12-04T00:00:00Z');
+  const title = (key, names, more = {}) => ({
+    key,
+    owned: false,
+    sortTitle: names[0],
+    names: names.map((name) => ({ name, weight: 1 })),
+    votes: null,
+    releasedAt: null,
+    nextReleaseAt: null,
+    ...more,
+  });
+  const theOffice = (more = {}) => title('tvdb:1', ['the office', 'office', 'theoffice'], { owned: true, sortTitle: 'office', ...more });
+  const cases = [
+    {
+      text: 'war',
+      candidates: [
+        title('tmdb:4', ['war games'], { votes: 500 }),
+        title('tmdb:3', ['war horse'], { votes: 190000 }),
+        title('tmdb:2', ['war'], { votes: 90000 }),
+        title('tmdb:1', ['star wars'], { owned: true, votes: 1400000 }),
+      ],
+      order: ['tmdb:1', 'tmdb:2', 'tmdb:3', 'tmdb:4'],
+      scores: [2.32, 4.60, 3.28, 3.16],
+    },
+    {
+      text: 'dune',
+      candidates: [title('tmdb:2', ['dune']), title('tmdb:1', ['dunkirk'], { owned: true })],
+      order: ['tmdb:1', 'tmdb:2'],
+      levels: [0, 4],
+    },
+    {
+      text: 'ofice spce',
+      candidates: [theOffice(), title('tmdb:2', ['office space'])],
+      order: ['tmdb:2', 'tvdb:1'],
+      shares: [1, 0.5],
+    },
+    { text: 'offcie', candidates: [theOffice()], order: ['tvdb:1'], shares: [1] },
+    // Goes red if matches() compares a partly typed word only with the name word cut to the typed length, so a dropped letter mid-word fails.
+    { text: 'ofic', candidates: [theOffice()], order: ['tvdb:1'], shares: [1] },
+    { text: 'brekin', candidates: [title('tvdb:1', ['breaking bad'])], order: ['tvdb:1'], shares: [1] },
+    { text: 'wat', candidates: [title('tmdb:1', ['war'])], order: [] },
+    {
+      text: 'brea',
+      candidates: [title('tvdb:3', ['umbrella']), title('tvdb:2', ['daybreak']), title('tvdb:1', ['breaking bad'])],
+      order: ['tvdb:1', 'tvdb:2'],
+      shares: [1, 0],
+      levels: [3, 1],
+    },
+    {
+      text: 'brea',
+      candidates: [title('tvdb:3', ['umbrella'], { position: 1 }), title('tvdb:2', ['daybreak']), title('tvdb:1', ['breaking bad'])],
+      order: ['tvdb:1', 'tvdb:2', 'tvdb:3'],
+    },
+    {
+      text: 'alien',
+      candidates: [
+        title('tmdb:1', ['alien'], { names: [{ name: 'alien', weight: 0.7 }] }),
+        title('tmdb:2', ['alien']),
+      ],
+      order: ['tmdb:2', 'tmdb:1'],
+    },
+    {
+      text: 'arrival',
+      candidates: [
+        title('tmdb:1', ['arrival']),
+        title('tmdb:2', ['arrival'], { releasedAt: now - 180 * day }),
+        title('tmdb:3', ['arrival'], { releasedAt: now }),
+      ],
+      order: ['tmdb:3', 'tmdb:2', 'tmdb:1'],
+      scores: [4.45, 4.40, 4.35],
+    },
+    {
+      text: 'heat',
+      candidates: [
+        title('tmdb:1', ['heat'], { sortTitle: 'heat b' }),
+        title('tmdb:2', ['heat'], { sortTitle: 'heat a' }),
+        title('tmdb:0', ['heat'], { sortTitle: 'heat b' }),
+      ],
+      order: ['tmdb:2', 'tmdb:0', 'tmdb:1'],
+    },
+  ];
+  for (const { text, candidates, order, shares, levels, scores } of cases) {
+    const ranked = rankSearch(text, candidates, now);
+    assert.deepEqual(ranked.map((entry) => entry.candidate.key), order, text);
+    if (shares) assert.deepEqual(ranked.map((entry) => entry.share), shares, text);
+    if (levels) assert.deepEqual(ranked.map((entry) => entry.level), levels, text);
+    if (scores) {
+      ranked.forEach((entry, index) => assert.ok(Math.abs(entry.score - scores[index]) < 0.01, `${text}: ${entry.candidate.key} scored ${entry.score}`));
+    }
+  }
+});
+
 // Routing an identifier to the wrong service, letting one failed service hide the other's results, sorting library matches after new ones, passing a service-local or full-size image URL to the browser, holding the faster service's results until the slower one answers, taking a library title's file count from its lookup record (Sonarr's says zero) or a stored answer, or caching a failed lookup or serving one past ten minutes breaks search.
 test('one search routes to Sonarr and Radarr and reports each outcome', async (t) => {
   const { openDatabase } = await import(databaseModuleUrl);
@@ -9546,9 +9763,9 @@ test('one search routes to Sonarr and Radarr and reports each outcome', async (t
   ]);
   assert.deepEqual(both.services, { sonarr: { kind: 'ok', count: 2 }, radarr: { kind: 'ok', count: 2 } });
   assert.deepEqual(both.results.map((result) => [result.key, result.inLibrary]), [
-    ['tvdb:2', true], ['tmdb:841', true], ['tvdb:1', false], ['tmdb:438631', false],
+    ['tmdb:841', true], ['tvdb:2', true], ['tmdb:438631', false], ['tvdb:1', false],
   ]);
-  const [libraryShow, libraryMovie, show, movie] = both.results;
+  const [libraryMovie, libraryShow, movie, show] = both.results;
   assert.deepEqual(show, {
     type: 'tv', service: 'sonarr', key: 'tvdb:1', title: 'Dune: Prophecy', year: 2024, network: 'HBO', status: 'continuing',
     rating: 7.4, overview: 'Sisters.', posterUrl: 'https://artworks.thetvdb.com/banners/v4/series/1/posters/a_t.jpg', inLibrary: false, libraryId: null,
@@ -9646,6 +9863,103 @@ test('one search routes to Sonarr and Radarr and reports each outcome', async (t
   const failedFirst = calls().map(([service]) => service);
   await lookUp('Dune');
   assert.deepEqual([...failedFirst, ...calls().map(([service]) => service)], ['sonarr', 'radarr', 'sonarr']);
+});
+
+// Writing the first line only after Sonarr and Radarr answer, looking them up for a cancelled request, listing an owned
+// title twice or as the service's row, or ranking a not-owned exact match above an owned typo match turns this red.
+test('search answers from the library index first, then adds Sonarr and Radarr rows below', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { parseMovie, parseSeries } = await import(arrModuleUrl);
+  const { createSearch, createSearchRoutes, parseSearchQuery, REMOTE_SEARCH_DELAY_MS } = await import(searchModuleUrl);
+  const { rebuildSearchIndexIfNeeded } = await import(new URL('../dist/server/searchIndex.js', import.meta.url).href);
+  const { createTitleStore } = await import(titleStoreModuleUrl);
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-search-library-'));
+  const database = openDatabase(join(root, 'media-manager.sqlite'));
+  t.after(async () => {
+    database.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const libraryCopy = database.prepare('INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  for (const [service, record] of [
+    ['radarr', parseMovie({ id: 3, title: 'Dune', year: 2021, tmdbId: 438631, imdbId: 'tt1160419', hasFile: true })],
+    ['radarr', parseMovie({ id: 4, title: 'Dunkirk', year: 2017, tmdbId: 374720, imdbId: 'tt5013056', hasFile: false })],
+    ['radarr', parseMovie({ id: 5, title: 'Arrival', year: 2016, tmdbId: 329865, imdbId: 'tt2543164', hasFile: true })],
+    ['sonarr', parseSeries({ id: 7, title: 'Severance', year: 2022, tvdbId: 371980, imdbId: 'tt11280740', statistics: { episodeFileCount: 9 } })],
+  ]) libraryCopy.run(service, record.id, record.title, record.year, JSON.stringify(record), 'x', 1);
+  rebuildSearchIndexIfNeeded(database);
+  const { fake, ...services } = connectArr(database);
+  // Sonarr: a not-owned exact match, then the owned show by its key. Radarr: the owned film by its key, then an owned
+  // film under another TMDB id that shares only its IMDb id.
+  fake.sonarr.state.lookup = [{ title: 'Dune', year: 2000, tvdbId: 2 }, { title: 'Severance', tvdbId: 371980 }];
+  fake.radarr.state.lookup = [{ title: 'Dune', tmdbId: 438631 }, { title: 'Arrival (re-release)', tmdbId: 999999, imdbId: 'tt2543164' }];
+  const lookups = () => ['sonarr', 'radarr'].flatMap((service) => fake[service].requests.filter(({ path }) => path.endsWith('/lookup')));
+  const search = createSearch(database, services, createTitleStore(database, { now: () => 1_800_000_000_000 }));
+  const waits = [];
+  const routes = createSearchRoutes(search, (ms) => new Promise((resolve) => waits.push({ ms, resolve })));
+  const keys = (response) => response.results.map((result) => result.key);
+  const open = async (path, init) => {
+    const response = await routes.request(path, init);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    const readLine = async () => {
+      while (!text.includes('\n')) {
+        const chunk = await reader.read();
+        if (chunk.done) return undefined;
+        text += chunk.value;
+      }
+      const line = text.slice(0, text.indexOf('\n'));
+      text = text.slice(text.indexOf('\n') + 1);
+      return JSON.parse(line);
+    };
+    const readRest = async () => {
+      const lines = [];
+      for (let line = await readLine(); line !== undefined; line = await readLine()) lines.push(line);
+      return lines;
+    };
+    return { response, readLine, readRest };
+  };
+  const held = async () => {
+    for (let turn = 0; turn < 100 && waits.length === 0; turn += 1) await drain();
+    assert.deepEqual(waits.map(({ ms }) => ms), [REMOTE_SEARCH_DELAY_MS]);
+    return waits.pop();
+  };
+
+  const owned = ['tmdb:438631', 'tmdb:374720'];
+  const reply = await open('/?q=dune');
+  assert.equal(reply.response.headers.get('x-accel-buffering'), 'no');
+  const first = await reply.readLine();
+  assert.deepEqual(keys(first), owned);
+  assert.deepEqual(first.services, { sonarr: { kind: 'pending' }, radarr: { kind: 'pending' } });
+  const pause = await held();
+  assert.equal(lookups().length, 0);
+  pause.resolve();
+  const last = (await reply.readRest()).at(-1);
+  assert.deepEqual(last.services, { sonarr: { kind: 'ok', count: 2 }, radarr: { kind: 'ok', count: 2 } });
+  // Dunkirk matches "dune" only through the typo allowance and still sits above Sonarr's not-owned "Dune".
+  assert.deepEqual(keys(last), [...owned, 'tvdb:2', 'tmdb:329865', 'tvdb:371980']);
+  assert.deepEqual(last.results.filter(({ inLibrary }) => inLibrary).map(({ key, libraryId, files }) => [key, libraryId, files]), [
+    ['tmdb:438631', 3, 1], ['tmdb:374720', 4, 0], ['tmdb:329865', 5, 1], ['tvdb:371980', 7, 9],
+  ]);
+
+  // A term not looked up yet, so only the cancel keeps Sonarr and Radarr from being asked.
+  const before = lookups().length;
+  const controller = new AbortController();
+  const cancelled = await open('/?q=dunkirk', { signal: controller.signal });
+  assert.deepEqual(keys(await cancelled.readLine()), ['tmdb:374720']);
+  const cancelledPause = await held();
+  controller.abort();
+  cancelledPause.resolve();
+  assert.deepEqual(await cancelled.readRest(), []);
+  assert.equal(lookups().length, before);
+
+  assert.deepEqual(search.local(parseSearchQuery('tvdb:371980')), {
+    results: [last.results.find(({ key }) => key === 'tvdb:371980')],
+    services: { sonarr: { kind: 'pending' }, radarr: { kind: 'pending' } },
+  });
+
+  // Ranking the services' rows by a name that cleans to nothing, instead of keeping their merged order, turns this red.
+  const punctuation = await search.search(parseSearchQuery('$'));
+  assert.deepEqual(keys(punctuation).sort(), ['tmdb:329865', 'tmdb:438631', 'tvdb:2', 'tvdb:371980']);
 });
 
 // Sending the owner's choices under the wrong fields, dropping the lookup record, keeping a `none` show monitored when new seasons are off, losing the per-season flags, forgetting the last profile and folder after a successful add, remembering a refused one, or dropping the existing item's id from a duplicate refusal turns this red.

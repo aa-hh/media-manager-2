@@ -7,7 +7,7 @@ import { Discover } from './discover/Discover';
 import type { DownloadsState } from './downloads/useDownloads';
 import { forgetLoadedLibrary, Library } from './library/Library';
 import { inScreenChange, navigate, replace, routeFor, useLocation } from './navigation';
-import { readSearchQuery, SearchResults, useDebouncedSearch, useSearch } from './Search';
+import { readSearchQuery, SearchResults, useSearch, useSearchOnChange } from './Search';
 import { lazyScreen, ScreenLoading } from './lazyScreen';
 import { cn } from './lib/utils';
 import { isPlayAddress } from './player/model';
@@ -69,19 +69,29 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
   const { state, run } = useSearch(onUnauthenticated);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Safari throws once an address is replaced about 100 times in a short window, so only the address write waits for a pause.
+  const addressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const search = useCallback((value: string) => {
-    writeSearchQuery(value);
+    clearTimeout(addressTimer.current);
+    addressTimer.current = setTimeout(() => {
+      writeSearchQuery(value);
+      addressTimer.current = undefined;
+    }, 250);
     void run(value);
   }, [run]);
-  useDebouncedSearch(query, search);
+  useSearchOnChange(query, search);
+  useEffect(() => () => clearTimeout(addressTimer.current), []);
 
   // Home unmounts on sign-out, expiry and a 401; the next sign-in starts without the last owner's list.
   useEffect(() => () => forgetLoadedLibrary(), []);
 
   useEffect(() => {
     // Replacing the address while typing also fires this; keep the typed text unless the address differs from it.
+    // The address trails the box by up to 250 ms, and any other replace or navigate in that gap fires this too, so skip
+    // the reset while an address write is still waiting, or the stale address would overwrite the typed text.
     // A /play address carries no query: the search under the full-size player keeps its own.
     const onPopState = () => {
+      if (addressTimer.current !== undefined) return;
       if (!isPlayAddress(window.location.pathname)) setQuery((current) => (current.trim() === readSearchQuery() ? current : readSearchQuery()));
     };
     window.addEventListener('popstate', onPopState);
