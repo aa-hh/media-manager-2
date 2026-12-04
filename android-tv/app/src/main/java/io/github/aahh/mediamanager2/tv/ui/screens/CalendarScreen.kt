@@ -74,6 +74,10 @@ private var kept: KeptCalendar? = null
 
 private enum class ReadProblem { None, Offline, Failed }
 
+// Download percent by episode or film key.
+private fun downloadPercents(state: DownloadsState?): Map<String, Int?> =
+    (state as? DownloadsState.Ready)?.snapshot?.let { s -> subjectProgress(s, buildRows(s)).mapValues { it.value.percent } }.orEmpty()
+
 /**
  * The Calendar: Home's rows page with one row per day that has something, from today to 20 days ahead, under This past
  * week. The open row's title is a line of day names; each card has one corner tag and nothing under it; the words at the
@@ -103,11 +107,10 @@ fun CalendarScreen(library: LibraryApi, downloads: DownloadsFeed?, onNavigate: (
     }
 
     // Download percent by episode or film key; a download event that changes no whole percent recomposes nothing.
+    // It starts from what the feed already holds, so a downloading card does not open as "Missing".
     val progress by remember(downloads) {
-        downloads?.state?.map { state ->
-            (state as? DownloadsState.Ready)?.snapshot?.let { s -> subjectProgress(s, buildRows(s)).mapValues { it.value.percent } }.orEmpty()
-        }?.distinctUntilChanged() ?: flowOf(emptyMap())
-    }.collectAsState(emptyMap())
+        downloads?.state?.map(::downloadPercents)?.distinctUntilChanged() ?: flowOf(emptyMap())
+    }.collectAsState(remember(downloads) { downloadPercents(downloads?.state?.value) })
 
     LaunchedEffect(reads, today) {
         reading = true
@@ -154,7 +157,12 @@ fun CalendarScreen(library: LibraryApi, downloads: DownloadsFeed?, onNavigate: (
     val shown = reply
     val rows = remember(shown, today, zone) { shown?.let { calendarRows(it.entries, today, zone) } }
     val note = remember(shown) { calendarNote(shown?.services) }
-    val rails = remember(rows, progress, posters, today, now, zone) { rows?.let { calendarRails(it, progress, posters.orEmpty(), today, now, zone) } }
+    // Only the percents of titles on this page, so another title's download rebuilds no row.
+    val shownProgress = remember(shown, progress) {
+        val keys = shown?.entries.orEmpty().map(::downloadKey).toSet()
+        progress.filterKeys { it in keys }
+    }
+    val rails = remember(rows, shownProgress, posters, today, now, zone) { rows?.let { calendarRails(it, shownProgress, posters.orEmpty(), today, now, zone) } }
 
     // Logos and pictures by title, so several cards of one show share them; heroes by card, for the rows page.
     val art = remember { mutableStateMapOf<String, HeroAnswer>() }
