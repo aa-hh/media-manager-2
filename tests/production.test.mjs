@@ -9643,6 +9643,9 @@ test('search ranking orders by words matched, then owned, then score', async () 
       shares: [1, 0.5],
     },
     { text: 'offcie', candidates: [theOffice()], order: ['tvdb:1'], shares: [1] },
+    // Goes red if matches() compares a partly typed word only with the name word cut to the typed length, so a dropped letter mid-word fails.
+    { text: 'ofic', candidates: [theOffice()], order: ['tvdb:1'], shares: [1] },
+    { text: 'brekin', candidates: [title('tvdb:1', ['breaking bad'])], order: ['tvdb:1'], shares: [1] },
     { text: 'wat', candidates: [title('tmdb:1', ['war'])], order: [] },
     {
       text: 'brea',

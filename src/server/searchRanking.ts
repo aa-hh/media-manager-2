@@ -53,7 +53,13 @@ const distance = (a: string, b: string): number => {
 const matches = (typed: string, word: string): boolean => {
   if (word.startsWith(typed)) return true;
   const allowance = typed.length >= 7 ? 2 : typed.length >= 4 ? 1 : 0;
-  return allowance > 0 && (distance(typed, word) <= allowance || distance(typed, word.slice(0, typed.length)) <= allowance);
+  if (allowance === 0) return false;
+  if (distance(typed, word) <= allowance) return true;
+  // A dropped or added letter mid-word shifts where the typed part ends, so try the name word cut a little shorter or longer.
+  for (let length = typed.length - allowance; length <= typed.length + allowance; length += 1) {
+    if (distance(typed, word.slice(0, length)) <= allowance) return true;
+  }
+  return false;
 };
 
 const runs = (text: string): Set<string> => {

@@ -73,7 +73,10 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
   const addressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const search = useCallback((value: string) => {
     clearTimeout(addressTimer.current);
-    addressTimer.current = setTimeout(() => writeSearchQuery(value), 250);
+    addressTimer.current = setTimeout(() => {
+      writeSearchQuery(value);
+      addressTimer.current = undefined;
+    }, 250);
     void run(value);
   }, [run]);
   useSearchOnChange(query, search);
@@ -84,8 +87,11 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
 
   useEffect(() => {
     // Replacing the address while typing also fires this; keep the typed text unless the address differs from it.
+    // The address trails the box by up to 250 ms, and any other replace or navigate in that gap fires this too, so skip
+    // the reset while an address write is still waiting, or the stale address would overwrite the typed text.
     // A /play address carries no query: the search under the full-size player keeps its own.
     const onPopState = () => {
+      if (addressTimer.current !== undefined) return;
       if (!isPlayAddress(window.location.pathname)) setQuery((current) => (current.trim() === readSearchQuery() ? current : readSearchQuery()));
     };
     window.addEventListener('popstate', onPopState);

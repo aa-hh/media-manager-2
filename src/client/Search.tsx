@@ -62,9 +62,10 @@ const serviceProblem = (name: 'Sonarr' | 'Radarr', outcome: ServiceOutcome) => {
 };
 
 // The server's first line is the library's results with both services pending; only its last line has none pending.
-const pendingService = ({ services }: SearchResponse) => (
-  services.sonarr.kind === 'pending' ? 'Sonarr' : services.radarr.kind === 'pending' ? 'Radarr' : undefined
-);
+const pendingServices = ({ services }: SearchResponse) => [
+  ...(services.sonarr.kind === 'pending' ? ['Sonarr'] : []),
+  ...(services.radarr.kind === 'pending' ? ['Radarr'] : []),
+];
 
 export const readSearchQuery = () => new URLSearchParams(window.location.search).get('q') ?? '';
 
@@ -113,7 +114,7 @@ export function useSearch(onUnauthenticated: () => void) {
           setState({ kind: 'done', query: trimmed, response: last });
         }
       }
-      if (last === undefined || pendingService(last) !== undefined) throw new Error();
+      if (last === undefined || pendingServices(last).length > 0) throw new Error();
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       setState({ kind: 'failed', query: trimmed });
@@ -274,8 +275,8 @@ export function SearchResults({ state, onOpen, onRetry }: {
     movie: results.filter((result) => result.type === 'movie').length,
   }), [results]);
   const visible = useMemo(() => (filter === 'all' ? results : results.filter((result) => result.type === filter)), [results, filter]);
-  const waiting = state.kind === 'done' ? pendingService(state.response) : undefined;
-  const loading = state.kind === 'searching' || waiting !== undefined;
+  const waiting = state.kind === 'done' ? pendingServices(state.response) : [];
+  const loading = state.kind === 'searching' || waiting.length > 0;
   useRowMotion(listRef, visible);
 
   const rowKeys = (result: SearchResult) => (event: KeyboardEvent<HTMLDivElement>) => {
@@ -319,15 +320,15 @@ export function SearchResults({ state, onOpen, onRetry }: {
           filter={(
             <ToggleGroup aria-label="Show" value={filter} onValueChange={(value) => setFilter(value as Filter)}>
               <ToggleGroupItem value="all" count={counts.all}>All</ToggleGroupItem>
-              <ToggleGroupItem value="tv" count={waiting === 'Sonarr' ? <Spinner className="size-3" /> : counts.tv}>TV</ToggleGroupItem>
-              <ToggleGroupItem value="movie" count={waiting === 'Radarr' ? <Spinner className="size-3" /> : counts.movie}>Movies</ToggleGroupItem>
+              <ToggleGroupItem value="tv" count={waiting.includes('Sonarr') ? <Spinner className="size-3" /> : counts.tv}>TV</ToggleGroupItem>
+              <ToggleGroupItem value="movie" count={waiting.includes('Radarr') ? <Spinner className="size-3" /> : counts.movie}>Movies</ToggleGroupItem>
             </ToggleGroup>
           )}
         />
         <p className="sr-only" aria-live="polite">
           {state.kind === 'searching'
             ? 'Searching…'
-            : waiting !== undefined ? `${results.length} results so far, still searching ${waiting}` : state.kind === 'done' ? `${results.length} results` : ''}
+            : waiting.length > 0 ? `${results.length} results so far, still searching ${waiting.join(' and ')}` : state.kind === 'done' ? `${results.length} results` : ''}
         </p>
         {(state.kind === 'failed' || problems.length > 0) && (
           <div className="flex flex-col gap-2 pt-1 pb-3">
@@ -336,7 +337,7 @@ export function SearchResults({ state, onOpen, onRetry }: {
           </div>
         )}
         {loading && visible.length === 0 && Array.from({ length: 4 }, (_, index) => <SkeletonSearchResult key={index} />)}
-        {state.kind === 'done' && waiting === undefined && results.length === 0 && !bothFailed && (
+        {state.kind === 'done' && waiting.length === 0 && results.length === 0 && !bothFailed && (
           <div className="flex justify-center pt-16">
             <EmptyState icon={<SearchX aria-hidden="true" />} title={`Nothing matches “${state.query}” in Sonarr or Radarr.`} className="w-130" />
           </div>
