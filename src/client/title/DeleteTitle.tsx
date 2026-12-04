@@ -170,7 +170,8 @@ export function DeleteTitle({ target: opened, name, codeOf = () => null, onClose
     return (
       <Dialog
         open
-        onOpenChange={(next) => { if (!next) onClose(); }}
+        onOpenChange={(next) => { if (!next && !sending) onClose(); }}
+        closeDisabled={sending}
         title={deleteTitleText(current, { service, title: name })}
         scrollEdges
         footerCallout={load.kind === 'failed' ? (
@@ -194,7 +195,7 @@ export function DeleteTitle({ target: opened, name, codeOf = () => null, onClose
         ) : undefined}
         actions={(
           <>
-            <Button variant="outline" onClick={onClose}>Cancel</Button>
+            <Button variant="outline" disabled={sending} onClick={onClose}>Cancel</Button>
             <Button variant="destructive" size="large" loading={load.kind === 'loading'} disabled>Delete</Button>
           </>
         )}
@@ -324,6 +325,7 @@ export function DeleteTitle({ target: opened, name, codeOf = () => null, onClose
     <Dialog
       open
       onOpenChange={(next) => { if (!next && !sending) onClose(); }}
+      closeDisabled={sending}
       title={deleteTitleText(target, plan)}
       subject={deleteSubjectText(target, plan, mode, formatBytes)}
       scrollEdges
@@ -336,7 +338,7 @@ export function DeleteTitle({ target: opened, name, codeOf = () => null, onClose
       )}
     >
       {plan.monitoring?.leavesShowEmpty === true && mode === 'keepUnmonitored' && target.kind !== 'series' && (
-        <Callout look="info" title="This leaves the show with no files and nothing monitored." action={<Button variant="outline" onClick={removeShow}>Remove the show instead</Button>}>
+        <Callout look="info" title="This leaves the show with no files and nothing monitored." action={<Button variant="outline" disabled={sending} onClick={removeShow}>Remove the show instead</Button>}>
           Sonarr would keep listing it with nothing to do.
         </Callout>
       )}

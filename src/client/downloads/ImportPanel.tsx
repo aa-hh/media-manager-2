@@ -10,6 +10,7 @@ import { Select, SelectTrigger } from '@/components/ui/select-trigger';
 import { Table } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { type Assignment, checkAssignments } from '../../server/assignments';
+import { hold, release, useHeld } from '../sends';
 import type { Service } from './model';
 
 type ImportView = {
@@ -31,7 +32,8 @@ export function ImportPanel({ service, downloadId, onDone, onCancel, onUnauthent
 }) {
   const [view, setView] = useState<ImportView | 'loading' | 'failed'>('loading');
   const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [sending, setSending] = useState(false);
+  const sendKey = `import:${service}:${downloadId}`;
+  const sending = useHeld().has(sendKey);
   const [serverReasons, setServerReasons] = useState<string[]>([]);
 
   useEffect(() => {
@@ -75,7 +77,7 @@ export function ImportPanel({ service, downloadId, onDone, onCancel, onUnauthent
   const update = (index: number, change: Partial<Draft>) => setDrafts((current) => current.map((draft, at) => (at === index ? { ...draft, ...change } : draft)));
 
   const submit = async () => {
-    setSending(true);
+    if (!hold(sendKey)) return;
     setServerReasons([]);
     try {
       const response = await fetch(`/api/imports/${service}/${downloadId}`, {
@@ -97,7 +99,7 @@ export function ImportPanel({ service, downloadId, onDone, onCancel, onUnauthent
     } catch {
       setServerReasons(['The import did not go through. Try again.']);
     } finally {
-      setSending(false);
+      release(sendKey);
     }
   };
 
@@ -113,6 +115,7 @@ export function ImportPanel({ service, downloadId, onDone, onCancel, onUnauthent
         open
         title="Import by hand"
         onClose={onCancel}
+        closeDisabled={sending}
         primary={(
           <Button
             size="large"
@@ -124,7 +127,7 @@ export function ImportPanel({ service, downloadId, onDone, onCancel, onUnauthent
             {sending ? 'Importing…' : `Import ${chosen.length} ${chosen.length === 1 ? 'file' : 'files'} with hardlinks`}
           </Button>
         )}
-        secondary={<Button variant="outline" onClick={onCancel}>Cancel</Button>}
+        secondary={<Button variant="outline" disabled={sending} onClick={onCancel}>Cancel</Button>}
       >
         <div className={cn('flex w-full flex-col gap-3 px-5', allReasons.length > 0 && 'gap-4')}>
           {view === 'loading' && <p className={label}>Reading the download's files…</p>}

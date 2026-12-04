@@ -15,6 +15,7 @@ import { SkeletonRowTwoLine } from '@/components/ui/skeleton';
 import { StatusInline } from '@/components/ui/status-inline';
 import { Table } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
+import { hold, holding, release as releaseSend, useHeld } from '../sends';
 import { recommendationLabels, useAdvice } from '../title/advice';
 import { downloadsAdviceText } from '../title/secondVersionText';
 import { ImportPanel } from './ImportPanel';
@@ -97,16 +98,17 @@ function RemoveDialog({ open, row, item, onDone, onCancel, onUnauthenticated }: 
   open: boolean; row: Row; item: QueueItem; onDone: () => void; onCancel: () => void; onUnauthenticated: () => void;
 }) {
   const [release, setRelease] = useState<Release>(row.byHand ? 'keep' : 'blocklist_search');
-  const [sending, setSending] = useState(false);
+  const sendKey = `remove:${item.service}:${item.queueId}`;
+  const sending = useHeld().has(sendKey);
   const [failed, setFailed] = useState(false);
   const service = serviceName(item);
   // Advice only: removal here never touches rTorrent, so this says whether removing the torrent there later is safe.
   const advice = useAdvice(open ? item.downloadId : null, () => {});
   const confirm = async () => {
-    setSending(true);
+    if (!hold(sendKey)) return;
     setFailed(false);
     const status = await postAction(`/api/queue/${item.service}/${item.queueId}/remove`, { release }).catch(() => 0);
-    setSending(false);
+    releaseSend(sendKey);
     if (status === 401) onUnauthenticated();
     else if (status === 204) onDone();
     else setFailed(true);
@@ -121,7 +123,8 @@ function RemoveDialog({ open, row, item, onDone, onCancel, onUnauthenticated }: 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => { if (!next) cancel(); }}
+      onOpenChange={(next) => { if (!next && !sending) cancel(); }}
+      closeDisabled={sending}
       title="Remove from downloads?"
       subject={`${[row.label, row.quality, row.release].filter((part) => part !== '').join(' · ')}. The torrent keeps seeding in rTorrent; media-manager-2 never removes a torrent from here.`}
       callout={advice?.kind !== 'ready' && !failed ? undefined : (
@@ -136,7 +139,7 @@ function RemoveDialog({ open, row, item, onDone, onCancel, onUnauthenticated }: 
       )}
       actions={(
         <>
-          <Button variant="outline" onClick={cancel}>Cancel</Button>
+          <Button variant="outline" disabled={sending} onClick={cancel}>Cancel</Button>
           <Button variant="destructive" size="large" loading={sending} onClick={() => void confirm()}>
             {release === 'blocklist_search' ? 'Remove and search again' : `Remove from downloads, keep seeding, ${chosen.summary}`}
           </Button>
@@ -253,7 +256,7 @@ export function DownloadsScreen({ state, reload, headingRef, onUnauthenticated }
 
   useEffect(() => {
     if (open === null) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(null); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !holding('import:') && !holding('remove:')) setOpen(null); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);

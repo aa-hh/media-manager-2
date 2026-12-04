@@ -11,6 +11,7 @@ type PanelInlineProps = {
   /** The ghost Close button with the Esc hint; the screen binds Esc itself. */
   onClose: () => void;
   closeLabel?: string;
+  closeDisabled?: boolean;
   /** Full-bleed content: option rows, a release table, choice cards. */
   children: ReactNode;
   /** The one 44 px main action (large default Button). */
@@ -27,7 +28,7 @@ type PanelInlineProps = {
  * Open: height 0 to full (duration-size), fade and a 6 px rise (duration-base, ease-out). Close: the reverse at duration-fast, ease-in.
  * Under reduced motion the height change is instant and only the fade remains.
  */
-function PanelInline({ open, title, onClose, closeLabel = 'Close', children, primary, secondary, hint, className }: PanelInlineProps) {
+function PanelInline({ open, title, onClose, closeLabel = 'Close', closeDisabled = false, children, primary, secondary, hint, className }: PanelInlineProps) {
   const footer = primary !== undefined || secondary !== undefined || hint !== undefined;
   return (
     <Collapsible.Root open={open}>
@@ -52,7 +53,7 @@ function PanelInline({ open, title, onClose, closeLabel = 'Close', children, pri
         >
           <header className="flex w-full items-center gap-2 px-5">
             <h2 className="min-w-0 flex-1 font-ui text-lg font-bold text-foreground">{title}</h2>
-            <Button variant="ghost" icon={<X />} kbd="Esc" aria-label={closeLabel} onClick={onClose} className="px-2.5 [&>svg]:text-muted-foreground" />
+            <Button variant="ghost" icon={<X />} kbd="Esc" aria-label={closeLabel} disabled={closeDisabled} onClick={onClose} className="px-2.5 [&>svg]:text-muted-foreground" />
           </header>
           <div className="w-full">{children}</div>
           {footer && (

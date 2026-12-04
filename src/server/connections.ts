@@ -26,7 +26,7 @@ const serviceKeys = {
   // TMDB, MDBList, Trakt and fanart.tv each have one fixed address, so the owner enters only a key.
   tmdb: { serviceAddresses: [], credentials: ['tmdb.apiKey'] },
   mdblist: { serviceAddresses: [], credentials: ['mdblist.apiKey'] },
-  trakt: { serviceAddresses: [], credentials: ['trakt.clientId'] },
+  trakt: { serviceAddresses: [], credentials: ['trakt.clientId', 'trakt.clientSecret'] },
   fanart: { serviceAddresses: [], credentials: ['fanart.apiKey'] },
 } satisfies Record<string, Record<Category, string[]>>;
 type ServiceName = keyof typeof serviceKeys;

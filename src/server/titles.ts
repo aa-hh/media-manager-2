@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { type Context, Hono } from 'hono';
 import { etag } from 'hono/etag';
 import type { EventHub } from './events.js';
+import { indexTitle, unindexTitle } from './searchIndex.js';
 import { requestWithTimeout } from './services/connection.js';
 import type { ArrServices, Image, Movie, Series } from './services/arr.js';
 
@@ -227,12 +228,21 @@ export const createTitleCache = (options: {
       if (files.some(({ file }) => !existsSync(join(imageDirectory, file)))) await syncImages(service, id, record.images, startedAt);
       return 'unchanged';
     }
-    const { changes } = database.prepare(`INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (service, id) DO UPDATE SET title = excluded.title, year = excluded.year, detail = excluded.detail,
-        fingerprint = excluded.fingerprint, fetched_at = excluded.fetched_at
-      WHERE titles.fetched_at < excluded.fetched_at`)
-      .run(service, id, record.title, Number.isInteger(record.year) ? record.year : null, detail, fingerprint, startedAt);
+    let changes: number | bigint;
+    database.exec('BEGIN IMMEDIATE;');
+    try {
+      ({ changes } = database.prepare(`INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (service, id) DO UPDATE SET title = excluded.title, year = excluded.year, detail = excluded.detail,
+          fingerprint = excluded.fingerprint, fetched_at = excluded.fetched_at
+        WHERE titles.fetched_at < excluded.fetched_at`)
+        .run(service, id, record.title, Number.isInteger(record.year) ? record.year : null, detail, fingerprint, startedAt));
+      if (Number(changes) > 0) indexTitle(database, service, record, startedAt);
+      database.exec('COMMIT;');
+    } catch (error) {
+      database.exec('ROLLBACK;');
+      throw error;
+    }
     if (Number(changes) === 0) return 'stale';
     if (service === 'sonarr') await syncEpisodes(id, startedAt);
     await syncImages(service, id, record.images, startedAt);
@@ -241,10 +251,20 @@ export const createTitleCache = (options: {
   };
 
   const deleteTitle = (service: Service, id: number) => {
-    const { changes } = database.prepare('DELETE FROM titles WHERE service = ? AND id = ?').run(service, id);
-    if (service === 'sonarr') database.prepare('DELETE FROM episodes WHERE series_id = ?').run(id);
-    const images = database.prepare('SELECT file FROM title_images WHERE service = ? AND id = ?').all(service, id) as { file: string }[];
-    database.prepare('DELETE FROM title_images WHERE service = ? AND id = ?').run(service, id);
+    let changes: number | bigint;
+    let images: { file: string }[];
+    database.exec('BEGIN IMMEDIATE;');
+    try {
+      ({ changes } = database.prepare('DELETE FROM titles WHERE service = ? AND id = ?').run(service, id));
+      if (service === 'sonarr') database.prepare('DELETE FROM episodes WHERE series_id = ?').run(id);
+      images = database.prepare('SELECT file FROM title_images WHERE service = ? AND id = ?').all(service, id) as { file: string }[];
+      database.prepare('DELETE FROM title_images WHERE service = ? AND id = ?').run(service, id);
+      unindexTitle(database, service, id);
+      database.exec('COMMIT;');
+    } catch (error) {
+      database.exec('ROLLBACK;');
+      throw error;
+    }
     for (const image of images) removeImageFile(image.file);
     if (Number(changes) > 0) events.publish('title', { service, id, change: 'deleted' });
   };
