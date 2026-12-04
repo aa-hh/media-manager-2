@@ -91,7 +91,7 @@ export const createBackdrops = (options: {
 export const createLogos = (options: {
   store: TitleStore;
   tmdbTitles: Pick<TmdbTitles, 'logoPath'>;
-  plex: { clearLogo: (ratingKey: string) => Promise<{ kind: 'off' } | { kind: 'not_found' } | { kind: 'ok' }> };
+  plex: { titleLogo: (ratingKey: string) => Promise<{ kind: 'off' } | { kind: 'not_found' } | { kind: 'ok' }> };
 }) => {
   const { store, tmdbTitles, plex } = options;
   const limit = createLimit();
@@ -103,7 +103,7 @@ export const createLogos = (options: {
     const title = storeTitle(type, ids);
     const fromPlex = ratingKey === null || title === undefined ? null : saved(store, title, 'plexLogo', limit(async () => {
       try {
-        const found = await plex.clearLogo(ratingKey);
+        const found = await plex.titleLogo(ratingKey);
         return { kind: 'ok' as const, value: found.kind === 'ok' ? `/api/images/plex/logo/${ratingKey}` : null };
       } catch (error) {
         return { kind: 'unreachable' as const, message: error instanceof Error ? error.message : 'Plex is unreachable.' };
@@ -198,4 +198,20 @@ export const createHeroRoutes = (heroes: ReturnType<typeof createHeroes>) => {
     return context.json({ heroes: await heroes(keys) });
   });
   return routes;
+};
+// The fanart.tv background fans tagged with each season of a show, whatever backdrop source is chosen. Answers from the
+// saved copy; a missing or old one loads in the background, so the page never waits on fanart.tv.
+export const createSeasonHeroes = (options: { store: TitleStore; fanart: Pick<Fanart, 'seasonBackgrounds'> }) => {
+  const { store, fanart } = options;
+  return (ids: { tvdbId: number | null; tmdbId: number | null }): Array<{ seasonNumber: number; url: string }> => {
+    if (ids.tvdbId === null) return [];
+    const { tvdbId } = ids;
+    const title: Title = { type: 'tv', tvdbId, tmdbId: ids.tmdbId };
+    const part = 'fanartSeasonBackdrops';
+    void store.fetch(title, part, MAX_AGE_MS, async () => {
+      const result = await fanart.seasonBackgrounds(tvdbId);
+      return result.kind === 'ok' ? { kind: 'ok' as const, value: { seasons: result.value } } : result;
+    }).catch(() => undefined);
+    return store.get<{ seasons: Array<{ seasonNumber: number; url: string }> }>(title, part)?.value.seasons ?? [];
+  };
 };

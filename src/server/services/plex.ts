@@ -156,9 +156,9 @@ export const createPlex = (database: DatabaseSync, options: ServiceOptions = {})
     return { kind: 'ok', key: composite, load };
   };
 
-  // A title's clear logo, sized for the TV hero. Off when Plex is unset, not_found when Plex has no such item or no logo;
-  // throws when Plex is unreachable or refuses. The logo's address is kept as the cache key.
-  const clearLogo = async (ratingKey: string): Promise<
+  // A title's clear logo, sized for a hero. Off when Plex is unset, not_found when Plex has no such item or no logo;
+  // throws when Plex is unreachable or refuses. The logo's own path is the cache key.
+  const titleLogo = async (ratingKey: string): Promise<
     { kind: 'off' } | { kind: 'not_found' } | { kind: 'ok'; key: string; load: () => Promise<{ bytes: Uint8Array; contentType: string }> }
   > => {
     const configuration = readConfiguration();
@@ -168,24 +168,25 @@ export const createPlex = (database: DatabaseSync, options: ServiceOptions = {})
     if (result.status < 200 || result.status > 299) throw new Error('Plex refused the title.');
     const body = isRecord(result.body) ? result.body.MediaContainer : undefined;
     if (!isRecord(body)) throw new Error('Plex sent an unreadable reply for the title.');
-    const images = Array.isArray(metadata(body)[0]?.Image) ? (metadata(body)[0].Image as unknown[]).filter(isRecord) : [];
-    const url = images.find((image) => image.type === 'clearLogo')?.url;
-    if (typeof url !== 'string' || !/^\/(?!\/)/.test(url)) return { kind: 'not_found' };
+    const images = metadata(body)[0]?.Image;
+    const path = (Array.isArray(images) ? images.filter(isRecord) : [])
+      .map((image) => (image.type === 'clearLogo' ? image.url : undefined))
+      .find((url): url is string => typeof url === 'string' && url.startsWith('/') && !url.startsWith('//'));
+    if (path === undefined) return { kind: 'not_found' };
     const load = async () => {
       let response: Response;
       try {
-        const query = new URLSearchParams({ width: '600', height: '128', minSize: '1', upscale: '1', format: 'png', url });
-        response = await requestWithTimeout(fetchImpl, `${configuration.url.replace(/\/+$/, '')}/photo/:/transcode?${query}`, {
+        response = await requestWithTimeout(fetchImpl, `${configuration.url.replace(/\/+$/, '')}/photo/:/transcode?width=600&height=128&minSize=1&upscale=1&format=png&url=${encodeURIComponent(path)}`, {
           headers: { 'X-Plex-Token': configuration.token, Accept: 'image/png' },
         });
       } catch {
         throw new Error('Plex is unreachable.');
       }
       const contentType = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
-      if (response.status < 200 || response.status > 299 || contentType !== 'image/png') throw new Error('Plex refused the logo.');
+      if (response.status < 200 || response.status > 299 || contentType !== 'image/png') throw new Error('Plex refused the title logo.');
       return { bytes: new Uint8Array(await response.arrayBuffer()), contentType };
     };
-    return { kind: 'ok', key: url, load };
+    return { kind: 'ok', key: path, load };
   };
 
   // Watch-state writes; each throws when Plex is unset, unreachable or refuses. Marking by hand sets played or unplayed
@@ -239,5 +240,5 @@ export const createPlex = (database: DatabaseSync, options: ServiceOptions = {})
     });
   };
 
-  return { name: 'plex' as const, label: 'Plex', check, request, findLibraryFor, refresh, identity, sections, listItems, continueWatching, onDeck, playlists, playlistItems, playlistCollage, clearLogo, markWatched, removeFromContinueWatching, webhooks, setWebhooks };
+  return { name: 'plex' as const, label: 'Plex', check, request, findLibraryFor, refresh, identity, sections, listItems, continueWatching, onDeck, playlists, playlistItems, playlistCollage, titleLogo, markWatched, removeFromContinueWatching, webhooks, setWebhooks };
 };

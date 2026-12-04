@@ -117,6 +117,7 @@ export type SeriesDetail = {
     seasonNumber: number;
     monitored: boolean;
     posterUrl: string | null;
+    heroUrl?: string | null;
     statistics: {
       episodeFileCount: number;
       episodeCount: number;
@@ -534,6 +535,7 @@ export const createLibrary = (
   // Told of each episode or movie search the owner starts, so the scheduler retries it even when it was imported before.
   onOwnerSearch: (subjects: Subject[]) => void = () => {},
   logoOf?: (type: 'tv' | 'movie', ids: { tmdbId: number | null; tvdbId: number | null }, ratingKey: string | null) => Promise<string | null>,
+  seasonHeroes?: (ids: { tvdbId: number | null; tmdbId: number | null }) => Array<{ seasonNumber: number; url: string }>,
 ) => {
   const chips = (type: 'tv' | 'movie', record: Series | Movie): Promise<TmdbChips> => (
     chipsOf === undefined || record.tmdbId === null ? Promise.resolve(null) : chipsOf(type, record.tmdbId)
@@ -549,6 +551,11 @@ export const createLibrary = (
       ? Promise.resolve(null)
       : logoOf(type, { tmdbId: record.tmdbId, tvdbId: 'tvdbId' in record ? record.tvdbId : null }, watch?.kind === 'ok' ? watch.ratingKey : null)
   );
+  // Plex's own title logo first, then the clearlogo Sonarr or Radarr hold; empty when neither exists.
+  const logoUrls = (watch: SeriesWatch | MovieWatch, record: Series | Movie): string[] => [
+    ...(watch !== null && watch.kind === 'ok' ? [`/api/images/plex/logo/${watch.ratingKey}`] : []),
+    ...[imageUrl(record.images, 'clearlogo')].filter((url): url is string => url !== null),
+  ];
   const showRatings = (record: Series) => (
     mdblist === undefined ? Promise.resolve(noRatings) : mdblist.showRatings(store, { tvdbId: record.tvdbId, tmdbId: record.tmdbId })
   );
@@ -630,7 +637,7 @@ export const createLibrary = (
       return { titles: newestFirst(titles), services: { sonarr: sonarr.outcome, radarr: radarr.outcome }, watch: watched.watch };
     },
 
-    async series(id: number): Promise<Result<SeriesDetail & { secondVersions: SecondVersionRow[]; trackedHitAndRun: TrackedHitAndRun[]; watch: SeriesWatch }>> {
+    async series(id: number): Promise<Result<SeriesDetail & { secondVersions: SecondVersionRow[]; trackedHitAndRun: TrackedHitAndRun[]; watch: SeriesWatch; logoUrls: string[] }>> {
       const read = services.sonarr.series(id).then(fromArr);
       const [record, episodes, profiles, tags, backdrop, tmdbChips] = await Promise.all([
         read,
@@ -648,10 +655,17 @@ export const createLibrary = (
         watchStatus === undefined ? { kind: 'off' as const } : watchStatus.forSeries(record.value, episodes.value),
       ]);
       const logoUrl = await logo('tv', record.value, watch);
+      const showDetail = seriesDetail(record.value, { profiles, tags, episodes: episodes.value, owned: true, ratingsBySite, chips: tmdbChips });
+      const seasonPictures = seasonHeroes?.({ tvdbId: record.value.tvdbId, tmdbId: record.value.tmdbId }) ?? [];
       return {
         kind: 'ok',
         value: {
-          ...seriesDetail(record.value, { profiles, tags, episodes: episodes.value, owned: true, ratingsBySite, chips: tmdbChips }),
+          ...showDetail,
+          seasons: showDetail.seasons.map((season) => ({
+            ...season,
+            heroUrl: seasonPictures.find((picture) => picture.seasonNumber === season.seasonNumber)?.url ?? backdrop?.heroBackdropUrl ?? null,
+          })),
+          logoUrls: logoUrls(watch, record.value),
           ...backdrop,
           logoUrl,
           secondVersions: versionRows({ service: 'sonarr', seriesId: id }),
@@ -662,7 +676,7 @@ export const createLibrary = (
     },
 
     // Credits cost one more Radarr call, so only this route asks for them; a failed read leaves them empty.
-    async movie(id: number): Promise<Result<MovieDetail & { credits: Credits; secondVersions: SecondVersionRow[]; trackedHitAndRun: TrackedHitAndRun[]; watch: MovieWatch }>> {
+    async movie(id: number): Promise<Result<MovieDetail & { credits: Credits; secondVersions: SecondVersionRow[]; trackedHitAndRun: TrackedHitAndRun[]; watch: MovieWatch; heroUrl: string | null; logoUrls: string[] }>> {
       const read = services.radarr.movie(id).then(fromArr);
       const [record, profiles, tags, credits, backdrop, tmdbChips] = await Promise.all([
         read,
@@ -680,7 +694,9 @@ export const createLibrary = (
         value: {
           ...movieDetail(record.value, { profiles, tags, owned: true, chips: tmdbChips }),
           ...backdrop,
+          heroUrl: backdrop?.heroBackdropUrl ?? null,
           logoUrl,
+          logoUrls: logoUrls(watch, record.value),
           credits: creditList(credits.kind === 'ok' ? credits.value : []),
           secondVersions: versionRows({ service: 'radarr', movieId: id }),
           trackedHitAndRun: trackedHitAndRun({ service: 'radarr', movieId: id }),
