@@ -11,7 +11,9 @@ import io.github.aahh.mediamanager2.tv.api.MovieDetail
 import io.github.aahh.mediamanager2.tv.api.Playlist
 import io.github.aahh.mediamanager2.tv.api.Playlists
 import io.github.aahh.mediamanager2.tv.api.SeriesDetail
+import io.github.aahh.mediamanager2.tv.api.Service
 import io.github.aahh.mediamanager2.tv.api.TitleWatch
+import io.github.aahh.mediamanager2.tv.ui.components.CardTag
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -43,6 +45,21 @@ sealed interface RailItem {
     data class PlexList(val playlist: Playlist) : RailItem {
         override val key get() = "list:${playlist.id}"
     }
+
+    /**
+     * A library title on a page that writes its own cards (Calendar): the page's own [key], one corner [tag], and the
+     * page's own words for the top ([facts], [summary]). OK opens the show or film [id] of [service].
+     */
+    data class Tagged(
+        override val key: String,
+        val service: Service,
+        val id: Int,
+        val name: String,
+        val posterPath: String?,
+        val tag: CardTag? = null,
+        val facts: String = "",
+        val summary: String? = null,
+    ) : RailItem
 }
 
 /** Discover's one mark on a card already in the library: a null [percent] is the check, a number is the download ring. */
@@ -109,6 +126,7 @@ fun overline(item: RailItem): String = when (item) {
     }
     is RailItem.Found -> listOfNotNull(if (item.result.type == "tv") "Series" else "Movie", item.result.year?.toString()).joinToString(" · ")
     is RailItem.PlexList -> "Plex list · ${itemCount(item.playlist.itemCount)}"
+    is RailItem.Tagged -> item.facts
 }
 
 fun itemCount(count: Int) = if (count == 1) "1 item" else "$count items"
@@ -151,6 +169,7 @@ fun heroOf(item: RailItem, show: SeriesDetail? = null, film: MovieDetail? = null
         logoPending = true,
     )
     is RailItem.PlexList -> Hero(item.playlist.title, "Plex list · ${itemCount(item.playlist.itemCount)}", null, null, null)
+    is RailItem.Tagged -> Hero(item.name, item.facts, item.summary, null, null, logoPending = true)
 }
 
 /**
@@ -170,6 +189,7 @@ fun heroOf(item: RailItem, answer: HeroAnswer): Hero {
         )
         is RailItem.Found -> heroOf(item).copy(logoPath = answer.logoUrl, logoPending = pending)
         is RailItem.PlexList -> heroOf(item)
+        is RailItem.Tagged -> heroOf(item).copy(logoPath = answer.logoUrl, backdropPath = answer.heroBackdropUrl, logoPending = pending)
     }
 }
 

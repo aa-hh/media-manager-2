@@ -1,5 +1,6 @@
 package io.github.aahh.mediamanager2.tv.api
 
+import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -259,5 +260,27 @@ class LibraryPlaybackTest {
         assertEquals("12.1", PlaybackApi.platformVersion("12.1"))
         assertEquals("15", PlaybackApi.platformVersion("15 Beta 2"))
         assertEquals("9", PlaybackApi.platformVersion("Tiramisu"))
+    }
+
+    // The Calendar page reads these fields from the calendar reply (src/server/library.ts); renaming one of these fields,
+    // or changing how start and end are sent, turns this red.
+    @Test
+    fun theCalendarReplyFeedsTheCalendarPage() = runTest {
+        reply("""{"entries":[{"service":"sonarr","kind":"episode","id":101,"seriesId":7,"seriesTitle":"Northbound","seasonNumber":3,"episodeNumber":2,"title":"The Crossing","at":"2026-12-04T20:00:00Z","hasFile":false,"monitored":true,"quality":null,"finaleType":"season"},{"service":"radarr","kind":"movie","id":3,"title":"Kestrel","year":2026,"at":"2026-12-04T00:00:00Z","release":"digital","hasFile":false,"monitored":true,"isAvailable":true}],"services":{"sonarr":{"kind":"ok","count":1},"radarr":{"kind":"unreachable"}}}""")
+        val result = library.calendar(Instant.parse("2026-11-26T23:00:00Z"), Instant.parse("2026-12-24T23:00:00Z"))
+        assertEquals("/api/library/calendar?start=2026-11-26T23:00:00Z&end=2026-12-24T23:00:00Z", server.takeRequest().path)
+        val reply = (result as ApiResult.Ok).value
+        assertEquals(
+            CalendarEntry(
+                kind = "episode", id = 101, at = "2026-12-04T20:00:00Z", seriesId = 7, seriesTitle = "Northbound", seasonNumber = 3,
+                episodeNumber = 2, title = "The Crossing", monitored = true, finaleType = "season",
+            ),
+            reply.entries[0],
+        )
+        val film = reply.entries[1]
+        assertEquals("digital", film.release)
+        assertTrue(film.isAvailable)
+        assertEquals(2026, film.year)
+        assertEquals("unreachable", reply.services?.radarr?.kind)
     }
 }

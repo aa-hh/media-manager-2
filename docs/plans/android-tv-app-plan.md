@@ -513,7 +513,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
   - `Theme.kt` copies every dark token from `src/client/globals.css` into tv-material `darkColorScheme` plus a token object, same names in camelCase.
   - One route per FINAL frame. Each stub has its final signature.
   - Routing: no address → Address; no session → LinkCode; else Home. A later 401 → LinkCode.
-  - Side menu (rebuilt from T04 on 17 Nov): Search, Discover; under "Watch": Home, Films, TV, Calendar; under "Manage": Library, Downloads, Settings. Narrow at rest on every main page; it opens over the page with focus on Home. Calendar and Library have no page yet: their rows take focus and OK does nothing. Downloads opens the Downloads page (T34). Plex lists are reached from Home's Playlists row. Back never opens the menu: it closes an open menu, returns from a main page to Home, and on Home leaves the app. The app opens on Home.
+  - Side menu (rebuilt from T04 on 17 Nov): Search, Discover; under "Watch": Home, Films, TV, Calendar; under "Manage": Library, Downloads, Settings. Narrow at rest on every main page; it opens over the page with focus on Home. Library has no page yet: its row takes focus and OK does nothing. Downloads opens the Downloads page (T36). Plex lists are reached from Home's Playlists row. Back never opens the menu: it closes an open menu, returns from a main page to Home, and on Home leaves the app. The app opens on Home.
   - Routes for Home, TV, Films, Search, Discover, a Plex list (by id) and Settings, plus the title pages.
   - Log out (from Settings) goes to Address with the old address filled in and focus on Continue. There is no other address-change route.
   - Back goes back one screen: with the menu open it closes the menu, on a main page it returns to Home, and on Home it leaves the app. Back never opens the menu. Holding Back goes to Home from any signed-in page but the player, and does nothing on Home. It works on Android 15 and older; from Android 16 the system hands the app one Back on release, so a hold acts as one press.
@@ -694,7 +694,13 @@ The owner added these during the TV design work. Scope and the owner's answers: 
 - **Model:** Sonnet 5.5. **Effort:** low.
 - **Verify:** `sh scripts/android-tv.sh test` green.
 
-**T34 · Downloads page**
+**T34 · Calendar page** (added 4 Dec)
+- **Files:** `…/tv/ui/screens/CalendarScreen.kt`, `…/tv/ui/browse/Calendar.kt` with tests, the corner tag in `…/tv/ui/components/Tag.kt`.
+- **What:** Built from T08 · Calendar on Home's rows page (`HomeRowsPage`). One read of `GET /api/library/calendar` for the seven days before today and the 21 from today; posters from `/api/library/titles`, logos and pictures from `/api/library/heroes`, download percent from T26's feed. One row per day, This past week above Today, a line of day names over the open row, one tag per card. View only: OK opens the show's or film's page. The last reply is kept in memory, so Back from a title page is instant. No server change.
+- **Kind:** new-code · **Depends on:** T16a, T26
+- **Verify:** `sh scripts/android-tv.sh test` and `build` green; the on-TV checks in the pull request.
+
+**T36 · Downloads page**
 - **Files:** new `…/tv/ui/screens/DownloadsScreen.kt`, `…/tv/ui/components/Downloads.kt`, `…/tv/downloads/Page.kt`, `…/tv/api/Queue.kt`, with tests.
 - **What:** From Figma T06 · Downloads. One list read from T26's feed, problems first, with a one-sentence reason. Stalled or import blocked: Leave it, Remove and search again (`POST /api/queue/:service/:id/remove` with `blocklist_search`, after one confirm that shows `GET /api/advice/:hash` in plain words), Open the title. Delayed: Keep waiting, Grab now (`POST /api/queue/:service/:id/grab`), Open the title. No server change; the torrent always keeps seeding.
 - **Kind:** new-code · **Depends on:** T26, T13b

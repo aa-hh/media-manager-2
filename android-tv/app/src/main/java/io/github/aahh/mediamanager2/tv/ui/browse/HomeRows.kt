@@ -79,7 +79,8 @@ import kotlinx.coroutines.launch
  * rested, the pictures of the cards around it are prefetched too. Each row remembers its card. No card has text under it.
  *
  * Library cards open the hold-OK action list; [onChanged] runs after one of its actions, so the page reads again, and
- * focus stays where it was.
+ * focus stays where it was. A page with its own rows can say which row and card open first ([initialFocus]) and draw its
+ * own row title ([rowTitle]).
  *
  * [top] replaces the picture and words for a page whose top needs what Home's cannot draw: a full-screen picture, a
  * status line or rating logos. [inPlaceOfRows] stands where the rows are while it is set, and the arrow keys stop
@@ -98,8 +99,10 @@ fun HomeRowsPage(
     top: (@Composable BoxScope.(RailItem) -> Unit)? = null,
     inPlaceOfRows: (@Composable BoxScope.() -> Unit)? = null,
     focusState: MutableState<HomeFocus>? = null,
+    initialFocus: HomeFocus = HomeFocus(),
+    rowTitle: (@Composable (rail: Rail, open: Boolean, modifier: Modifier) -> Unit)? = null,
 ) {
-    val ownFocus = remember { mutableStateOf(HomeFocus()) }
+    val ownFocus = remember { mutableStateOf(initialFocus) }
     var focus by (focusState ?: ownFocus)
     var restedKey by remember { mutableStateOf<String?>(null) }
     val requester = remember { FocusRequester() }
@@ -195,7 +198,7 @@ fun HomeRowsPage(
             Box(Modifier.fillMaxSize().padding(start = 104.dp, top = (206f - EDGE).dp).clipToBounds()) {
                 for (row in (open - 1).coerceAtLeast(0)..(open + 2).coerceAtMost(rails.lastIndex)) {
                     val rail = rails[row]
-                    key(rail.key) { HomeRow(rail, row, open, focus.cardIn(rail), requester, library, onOpen, onChanged) }
+                    key(rail.key) { HomeRow(rail, row, open, focus.cardIn(rail), requester, library, onOpen, onChanged, rowTitle) }
                 }
             }
         }
@@ -217,6 +220,7 @@ private fun HomeRow(
     library: LibraryApi,
     onOpen: (RailItem) -> Unit,
     onChanged: () -> Unit,
+    rowTitle: (@Composable (rail: Rail, open: Boolean, modifier: Modifier) -> Unit)?,
 ) {
     val isOpen = row == open
     val above = row < open
@@ -227,15 +231,14 @@ private fun HomeRow(
     val slideOpen = animateFloatAsState(rowSlide(card, count, 112f, 124f), tween(220, easing = EaseOut), label = "open slide")
     val slideClosed = animateFloatAsState(rowSlide(card, count, 90f, 100f), tween(220, easing = EaseOut), label = "closed slide")
 
-    Text(
-        rail.label,
-        style = TvText.rowTitle,
-        color = Tokens.foreground,
-        maxLines = 1,
-        modifier = Modifier
-            .offset { IntOffset(16.dp.roundToPx(), (top.value + EDGE).dp.roundToPx()) }
-            .edgeFaded(y = { top.value + EDGE }, alpha = { fade.value * (0.5f + 0.5f * openness.value) }),
-    )
+    val titleModifier = Modifier
+        .offset { IntOffset(16.dp.roundToPx(), (top.value + EDGE).dp.roundToPx()) }
+        .edgeFaded(y = { top.value + EDGE }, alpha = { fade.value * (0.5f + 0.5f * openness.value) })
+    if (rowTitle == null) {
+        Text(rail.label, style = TvText.rowTitle, color = Tokens.foreground, maxLines = 1, modifier = titleModifier)
+    } else {
+        rowTitle(rail, isOpen, titleModifier)
+    }
     // Only the cards near the screen are composed, so an Up or Down press builds a few cards, not whole rows.
     for (index in cardWindow(card, count)) {
         val item = rail.items[index]
@@ -269,7 +272,7 @@ private fun HomeCard(
         )
         // Only the open row's remembered card can take focus, so focus coming from the side menu lands on it.
         .then(if (focusable) Modifier.focusRequester(requester) else Modifier.focusProperties { canFocus = false })
-    RailCard(item, library, onOpen = { onOpen(item) }, onChanged = onChanged, modifier = placed, width = 112.dp, caption = false)
+    RailCard(item, library, onOpen = { onOpen(item) }, onChanged = onChanged, modifier = placed, width = 112.dp, caption = false, open = { openness.value })
 }
 
 private const val CLOSED_SCALE = 90f / 112f

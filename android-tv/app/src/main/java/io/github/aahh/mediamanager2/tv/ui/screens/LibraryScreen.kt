@@ -57,7 +57,7 @@ enum class LibraryKind { Shows, Films }
 // from, so coming back from a title page draws the grid at once while a fresh read runs.
 private var lastLoaded: Pair<ServerClient, LibraryTitles>? = null
 
-private enum class ReadProblem { None, Offline, Failed }
+internal enum class ReadProblem { None, Offline, Failed }
 
 /**
  * TV and Films: the tabs All, Continue watching, Unwatched, Missing and Downloading over a grid of poster cards, one

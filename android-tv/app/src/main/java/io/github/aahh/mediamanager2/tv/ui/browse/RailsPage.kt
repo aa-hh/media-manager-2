@@ -41,6 +41,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
@@ -59,6 +60,7 @@ import io.github.aahh.mediamanager2.tv.ui.components.ButtonKind
 import io.github.aahh.mediamanager2.tv.ui.components.CardActionTarget
 import io.github.aahh.mediamanager2.tv.ui.components.CardMarkDownloading
 import io.github.aahh.mediamanager2.tv.ui.components.CardMarkInLibrary
+import io.github.aahh.mediamanager2.tv.ui.components.CornerTag
 import io.github.aahh.mediamanager2.tv.ui.components.PosterTile
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImage
 import io.github.aahh.mediamanager2.tv.ui.components.TitleSummary
@@ -205,6 +207,7 @@ private fun nameOf(item: RailItem) = when (item) {
     is RailItem.Title -> item.title.title
     is RailItem.Found -> item.result.title
     is RailItem.PlexList -> item.playlist.title
+    is RailItem.Tagged -> item.name
 }
 
 @Composable
@@ -217,6 +220,8 @@ internal fun RailCard(
     width: Dp = 104.dp,
     caption: Boolean = true,
     downloadingPercent: Int? = null,
+    // How open the card's row is, 0 to 1; only a corner tag uses it, so closed rows show none.
+    open: () -> Float = { 1f },
 ) {
     when (item) {
         is RailItem.Title -> {
@@ -265,6 +270,18 @@ internal fun RailCard(
                 width = width,
                 caption = false,
             ) { ServerImage(library.playlistCollage(item.playlist.id).encodedPath, Modifier.fillMaxSize()) }
+        }
+        // No action target and no library, so holding OK opens nothing: the page that writes these cards edits nothing.
+        is RailItem.Tagged -> PosterTile(
+            title = item.name,
+            subtitle = null,
+            onClick = onOpen,
+            modifier = modifier,
+            width = width,
+            caption = false,
+        ) {
+            ServerImage(item.posterPath, Modifier.fillMaxSize())
+            item.tag?.let { CornerTag(it, Modifier.align(Alignment.TopStart).padding(4.dp).graphicsLayer { alpha = open() }) }
         }
     }
 }

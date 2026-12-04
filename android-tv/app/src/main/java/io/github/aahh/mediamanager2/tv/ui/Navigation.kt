@@ -71,6 +71,7 @@ import io.github.aahh.mediamanager2.tv.ui.components.SideMenuScrim
 import io.github.aahh.mediamanager2.tv.ui.components.TvIcons
 import io.github.aahh.mediamanager2.tv.ui.screens.AddressScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.AppDetailsScreen
+import io.github.aahh.mediamanager2.tv.ui.screens.CalendarScreen
 import io.github.aahh.mediamanager2.tv.ui.components.LocalServerImages
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImages
 import io.github.aahh.mediamanager2.tv.ui.screens.DiscoverScreen
@@ -106,6 +107,7 @@ sealed interface Route
 @Serializable data object HomeRoute : Route
 @Serializable data object TvRoute : Route
 @Serializable data object FilmsRoute : Route
+@Serializable data object CalendarRoute : Route
 @Serializable data object SearchRoute : Route
 @Serializable data object DiscoverRoute : Route
 @Serializable data class PlexListRoute(val id: String, val title: String) : Route
@@ -243,6 +245,7 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
             composable<HomeRoute> { signedIn(client) { TopLevel(HomeRoute) { HomeScreen(LibraryApi(it), BrowseApi(it), onNavigate = ::go) } } }
             composable<TvRoute> { signedIn(client) { TopLevel(TvRoute) { LibraryScreen(LibraryKind.Shows, LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<FilmsRoute> { signedIn(client) { TopLevel(FilmsRoute) { LibraryScreen(LibraryKind.Films, LibraryApi(it), feed, onNavigate = ::go) } } }
+            composable<CalendarRoute> { signedIn(client) { TopLevel(CalendarRoute) { CalendarScreen(LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<SearchRoute> { signedIn(client) { TopLevel(SearchRoute) { SearchScreen(BrowseApi(it), LibraryApi(it), onNavigate = ::go) } } }
             composable<DiscoverRoute> { signedIn(client) { TopLevel(DiscoverRoute) { DiscoverScreen(BrowseApi(it), LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<DownloadsRoute> {
@@ -306,7 +309,7 @@ private fun signedIn(client: ServerClient?, content: @Composable (ServerClient) 
 
 // Top-level pages replace each other above Home, so Back from any of them ends at Home; title pages and the player stack.
 private fun NavHostController.navigateTo(route: Route) {
-    val topLevel = route is HomeRoute || route is TvRoute || route is FilmsRoute || route is SearchRoute ||
+    val topLevel = route is HomeRoute || route is TvRoute || route is FilmsRoute || route is CalendarRoute || route is SearchRoute ||
         route is DiscoverRoute || route is PlexListRoute || route is SettingsRoute || route is DownloadsRoute
     navigate(route) {
         if (topLevel) popUpTo<HomeRoute> { inclusive = route is HomeRoute }
@@ -330,8 +333,8 @@ private fun isDebuggable(context: Context): Boolean = (context.applicationInfo.f
  * when held anywhere. Right or Back puts focus back on the page, which closes the menu: on the item the user left, where a
  * focusRestorer remembers it. If the page has nothing to take focus, Right does nothing and Back goes back instead. Back
  * never opens the menu. An empty box beside the page takes focus when nothing on the page can. It sits beside the page
- * and never around it, because a focusable box around the page swallows the Back key. Calendar and Library have no
- * page yet: they take focus and do nothing.
+ * and never around it, because a focusable box around the page swallows the Back key. Library has no page
+ * yet: it takes focus and does nothing.
  */
 @Composable
 private fun Shell(
@@ -404,7 +407,7 @@ private fun Shell(
                     )
                     NavItem("Films", { Icon(TvIcons.Movie, null, tint = it) }, current is FilmsRoute, expanded, onClick = { onNavigate(FilmsRoute) })
                     NavItem("TV", { Icon(TvIcons.Tv, null, tint = it) }, current is TvRoute, expanded, onClick = { onNavigate(TvRoute) })
-                    NavItem("Calendar", { DateTile(today, it) }, selected = false, expanded = expanded, onClick = {})
+                    NavItem("Calendar", { DateTile(today, it) }, current is CalendarRoute, expanded, onClick = { onNavigate(CalendarRoute) })
                 }
                 Box(Modifier.height(39.dp)) { if (expanded) NavGroupLabel("Manage", Modifier.padding(start = 16.dp, top = 13.dp)) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
