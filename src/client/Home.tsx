@@ -7,7 +7,7 @@ import { Discover } from './discover/Discover';
 import type { DownloadsState } from './downloads/useDownloads';
 import { forgetLoadedLibrary, Library } from './library/Library';
 import { inScreenChange, navigate, replace, routeFor, useLocation } from './navigation';
-import { readSearchQuery, SearchResults, useDebouncedSearch, useSearch } from './Search';
+import { readSearchQuery, SearchResults, useSearch, useSearchOnChange } from './Search';
 import { lazyScreen, ScreenLoading } from './lazyScreen';
 import { cn } from './lib/utils';
 import { isPlayAddress } from './player/model';
@@ -69,11 +69,15 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
   const { state, run } = useSearch(onUnauthenticated);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Safari throws once an address is replaced about 100 times in a short window, so only the address write waits for a pause.
+  const addressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const search = useCallback((value: string) => {
-    writeSearchQuery(value);
+    clearTimeout(addressTimer.current);
+    addressTimer.current = setTimeout(() => writeSearchQuery(value), 250);
     void run(value);
   }, [run]);
-  useDebouncedSearch(query, search);
+  useSearchOnChange(query, search);
+  useEffect(() => () => clearTimeout(addressTimer.current), []);
 
   // Home unmounts on sign-out, expiry and a 401; the next sign-in starts without the last owner's list.
   useEffect(() => () => forgetLoadedLibrary(), []);

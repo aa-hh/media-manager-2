@@ -43,8 +43,6 @@ type SearchState =
 
 type Filter = 'all' | 'tv' | 'movie';
 
-const SEARCH_DELAY_MS = 250;
-
 const statusLabels: Record<string, string> = {
   continuing: 'Continuing',
   ended: 'Ended',
@@ -63,7 +61,7 @@ const serviceProblem = (name: 'Sonarr' | 'Radarr', outcome: ServiceOutcome) => {
   return undefined;
 };
 
-// Only the first of the server's two answers can have a service still pending.
+// The server's first line is the library's results with both services pending; only its last line has none pending.
 const pendingService = ({ services }: SearchResponse) => (
   services.sonarr.kind === 'pending' ? 'Sonarr' : services.radarr.kind === 'pending' ? 'Radarr' : undefined
 );
@@ -102,7 +100,7 @@ export function useSearch(onUnauthenticated: () => void) {
         return;
       }
       if (!response.ok || response.body === null) throw new Error();
-      // A line of JSON arrives when the first service answers with results, and a last one once both have.
+      // The first line is the library's results with both services pending; only the last line has none pending.
       let last: SearchResponse | undefined;
       let buffered = '';
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -126,7 +124,7 @@ export function useSearch(onUnauthenticated: () => void) {
   return { state, run };
 }
 
-export function useDebouncedSearch(query: string, run: (query: string) => void) {
+export function useSearchOnChange(query: string, run: (query: string) => void) {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) {
@@ -134,8 +132,7 @@ export function useDebouncedSearch(query: string, run: (query: string) => void) 
       if (query.trim() !== '') run(query);
       return;
     }
-    const timeout = window.setTimeout(() => run(query), SEARCH_DELAY_MS);
-    return () => window.clearTimeout(timeout);
+    run(query);
   }, [query, run]);
 }
 
