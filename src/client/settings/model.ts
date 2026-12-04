@@ -2,7 +2,7 @@
 import type { LogoName } from '../components/ui/logo';
 import type { ServiceState } from '../components/ui/status-service-pill';
 
-export type ServiceName = 'sonarr' | 'radarr' | 'rtorrent' | 'plex' | 'jellyfin' | 'tmdb' | 'mdblist' | 'trakt';
+export type ServiceName = 'sonarr' | 'radarr' | 'rtorrent' | 'plex' | 'jellyfin' | 'tmdb' | 'mdblist' | 'trakt' | 'fanart';
 
 // Shapes served by /api/settings; src/server/connections.ts is the source of truth.
 export type SavedService = { service: ServiceName; serviceAddresses: Record<string, string>; credentials: Record<string, boolean> };
@@ -77,6 +77,10 @@ export const services: ServiceInfo[] = [
   {
     name: 'trakt', label: 'Trakt', logo: 'trakt', group: 'Metadata', usedFor: 'Discover lists beyond TMDB', refused: 'Client ID',
     credentials: [{ key: 'trakt.clientId', label: 'Client ID', short: 'Client ID', placeholder: 'Paste the Client ID', help: 'On trakt.tv: Settings > Your API Apps, then the app\'s Client ID.', secret: true }],
+  },
+  {
+    name: 'fanart', label: 'fanart.tv', logo: 'fanart', group: 'Metadata', usedFor: 'Season pictures on watch screens', refused: 'API key',
+    credentials: [apiKey('fanart', 'On fanart.tv: sign in, then Get an API key.')],
   },
 ];
 

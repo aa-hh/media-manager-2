@@ -5016,7 +5016,7 @@ test('the settings screen shows addresses, hides credentials, saves known keys a
   for (const secret of [...secrets, 'test-key']) assert.equal(text.includes(secret), false, secret);
   const { services } = JSON.parse(text);
   // Tracker accounts live with their trackers; listing the old Blutopia, PrivateHD or Beyond-HD sign-ins here turns this red.
-  assert.deepEqual(services.map((entry) => entry.service), ['sonarr', 'radarr', 'rtorrent', 'plex', 'jellyfin', 'tmdb', 'mdblist', 'trakt']);
+  assert.deepEqual(services.map((entry) => entry.service), ['sonarr', 'radarr', 'rtorrent', 'plex', 'jellyfin', 'tmdb', 'mdblist', 'trakt', 'fanart']);
   assert.deepEqual(services[0], { service: 'sonarr', serviceAddresses: { 'sonarr.url': 'http://127.0.0.1:65201' }, credentials: { 'sonarr.apiKey': true } });
   assert.deepEqual(services[2].credentials, { 'rtorrent.username': false, 'rtorrent.password': true });
   assert.deepEqual(services[3].credentials, { 'plex.token': false });
@@ -5026,6 +5026,8 @@ test('the settings screen shows addresses, hides credentials, saves known keys a
   assert.deepEqual(services[6], { service: 'mdblist', serviceAddresses: {}, credentials: { 'mdblist.apiKey': false } });
   // Asking for a Trakt address, which is fixed, turns this red.
   assert.deepEqual(services[7], { service: 'trakt', serviceAddresses: {}, credentials: { 'trakt.clientId': false } });
+  // Asking for a fanart.tv address, which is fixed, turns this red.
+  assert.deepEqual(services[8], { service: 'fanart', serviceAddresses: {}, credentials: { 'fanart.apiKey': false } });
 
   // Saving a blank credential over the stored one, or accepting a key no service reads, turns this red.
   const before = listSettingKeys(database);
@@ -5464,6 +5466,11 @@ test('the setup wizard reports each part, keeps the owner\'s choices and saves w
     assert.equal((await send('PUT', '/choices', { trackers: { wanted: true, skipped: false }, backup: { wanted: true, skipped: false } })).status, 400);
     setSetting(database, 'credentials', 'mdblist.apiKey', 'value');
     assert.equal((await status()).optional.metadata.status, 'done');
+
+    // Removing fanart.apiKey from metadataKeys in setup.ts turns this red.
+    const fanartOnly = await build();
+    setSetting(fanartOnly.database, 'credentials', 'fanart.apiKey', 'value');
+    assert.equal((await fanartOnly.status()).optional.metadata.status, 'done');
 
     // Dropping the metadata default that readChoices lays under choices saved before the posters and ratings step turns this red.
     const older = await build();
@@ -9842,6 +9849,17 @@ test('Trakt and fanart.tv backdrop lookups read their replies', async (t) => {
   assert.deepEqual(await createFanart(database, replying(404, { status: 'error', 'error message': 'Not found' })).background('movie', 129), { kind: 'ok', value: null });
   assert.equal((await createFanart(database, replying(401, {})).background('movie', 129)).kind, 'rejected');
 
+  // Dropping check() from fanart.tv, treating its 404 as a failure, or sending the key anywhere but the api-key header turns this red.
+  assert.deepEqual(await createFanart(keyless, replying(200, {})).check(), { kind: 'not_configured' });
+  assert.deepEqual(await createFanart(database, replying(401, {})).check(), { kind: 'rejected' });
+  // Treating 403 as anything but rejected, or a 500 as anything but unreachable, in fanart.tv check() turns these red.
+  assert.deepEqual(await createFanart(database, replying(403, {})).check(), { kind: 'rejected' });
+  assert.deepEqual(await createFanart(database, replying(500, {})).check(), { kind: 'unreachable' });
+  assert.deepEqual(await createFanart(database, replying(200, {})).check(), { kind: 'ok', version: 'key accepted' });
+  assert.deepEqual(await createFanart(database, replying(404, {})).check(), { kind: 'ok', version: 'key accepted' });
+  assert.deepEqual(await createFanart(database, { fetch: async () => { throw new Error('offline'); } }).check(), { kind: 'unreachable' });
+  assert.deepEqual(sent.at(-1), { url: 'https://webservice.fanart.tv/v3/tv/371980', headers: { Accept: 'application/json', 'api-key': 'fanart-key' } });
+
   const { createSeasonHeroes } = await import(backdropsModuleUrl);
   const { createTitleStore } = await import(titleStoreModuleUrl);
   const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve)); };
@@ -14131,7 +14149,7 @@ test('the settings screen sends only changed fields and ranks each service state
 
   // Showing an Address field for TMDB, MDBList or Trakt, or sending an address for one, turns this red: the server refuses any key it does not expect.
   await t.test('a service with a fixed address has no Address field and a save sends only its key', () => {
-    assert.deepEqual(services.filter((info) => info.addressPlaceholder === undefined).map((info) => info.name), ['tmdb', 'mdblist', 'trakt']);
+    assert.deepEqual(services.filter((info) => info.addressPlaceholder === undefined).map((info) => info.name), ['tmdb', 'mdblist', 'trakt', 'fanart']);
     const tmdb = { service: 'tmdb', serviceAddresses: {}, credentials: { 'tmdb.apiKey': false } };
     assert.deepEqual(changes('tmdb', tmdb, { address: 'https://api.themoviedb.org', secrets: { 'tmdb.apiKey': 'new' } }), { credentials: { 'tmdb.apiKey': 'new' } });
     assert.deepEqual(changes('trakt', undefined, { address: '', secrets: {} }), {});

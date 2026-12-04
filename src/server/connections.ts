@@ -4,6 +4,7 @@ import { applicationMigrations, migrateDatabase } from './database.js';
 import { effectiveOwner } from './owner.js';
 import { createArr } from './services/arr.js';
 import { type ConnectionStatus, readSetting, type ServiceOptions } from './services/connection.js';
+import { createFanart } from './services/fanart.js';
 import { createJellyfin, identify } from './services/jellyfin.js';
 import { createMdblist } from './services/mdblist.js';
 import { createPlex } from './services/plex.js';
@@ -22,10 +23,11 @@ const serviceKeys = {
   rtorrent: { serviceAddresses: ['rtorrent.url'], credentials: ['rtorrent.username', 'rtorrent.password'] },
   plex: { serviceAddresses: ['plex.url'], credentials: ['plex.token'] },
   jellyfin: { serviceAddresses: ['jellyfin.url'], credentials: ['jellyfin.apiKey'] },
-  // TMDB, MDBList and Trakt each have one fixed address, so the owner enters only a key.
+  // TMDB, MDBList, Trakt and fanart.tv each have one fixed address, so the owner enters only a key.
   tmdb: { serviceAddresses: [], credentials: ['tmdb.apiKey'] },
   mdblist: { serviceAddresses: [], credentials: ['mdblist.apiKey'] },
   trakt: { serviceAddresses: [], credentials: ['trakt.clientId'] },
+  fanart: { serviceAddresses: [], credentials: ['fanart.apiKey'] },
 } satisfies Record<string, Record<Category, string[]>>;
 type ServiceName = keyof typeof serviceKeys;
 
@@ -39,6 +41,7 @@ const checks: Record<ServiceName, (database: DatabaseSync, options: ServiceOptio
   tmdb: (database, options) => createTmdb(database, options).check(),
   mdblist: (database, options) => createMdblist(database, options).check(),
   trakt: (database, options) => createTrakt(database, options).check(),
+  fanart: (database, options) => createFanart(database, options).check(),
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
