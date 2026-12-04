@@ -75,6 +75,7 @@ import io.github.aahh.mediamanager2.tv.ui.screens.HomeScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.LibraryKind
 import io.github.aahh.mediamanager2.tv.ui.screens.LibraryScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.LinkCodeScreen
+import io.github.aahh.mediamanager2.tv.ui.screens.ManageLibraryScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.OfflineScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.PlayerScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.PlexListScreen
@@ -105,6 +106,7 @@ sealed interface Route
 @Serializable data object DiscoverRoute : Route
 @Serializable data class PlexListRoute(val id: String, val title: String) : Route
 @Serializable data object SettingsRoute : Route
+@Serializable data object LibraryRoute : Route
 @Serializable data object AppDetailsRoute : Route
 /** A Radarr movie's title page. */
 @Serializable data class FilmRoute(val movieId: Int) : Route
@@ -229,6 +231,7 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
             composable<HomeRoute> { signedIn(client) { TopLevel(HomeRoute) { HomeScreen(LibraryApi(it), BrowseApi(it), onNavigate = ::go) } } }
             composable<TvRoute> { signedIn(client) { TopLevel(TvRoute) { LibraryScreen(LibraryKind.Shows, LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<FilmsRoute> { signedIn(client) { TopLevel(FilmsRoute) { LibraryScreen(LibraryKind.Films, LibraryApi(it), feed, onNavigate = ::go) } } }
+            composable<LibraryRoute> { signedIn(client) { TopLevel(LibraryRoute) { ManageLibraryScreen(LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<SearchRoute> { signedIn(client) { TopLevel(SearchRoute) { SearchScreen(BrowseApi(it), onNavigate = ::go) } } }
             composable<DiscoverRoute> { signedIn(client) { TopLevel(DiscoverRoute) { DiscoverScreen(BrowseApi(it), LibraryApi(it), onNavigate = ::go) } } }
             composable<PlexListRoute> { entry ->
@@ -272,7 +275,7 @@ private fun signedIn(client: ServerClient?, content: @Composable (ServerClient) 
 // Top-level pages replace each other above Home, so Back from any of them ends at Home; title pages and the player stack.
 private fun NavHostController.navigateTo(route: Route) {
     val topLevel = route is HomeRoute || route is TvRoute || route is FilmsRoute || route is SearchRoute ||
-        route is DiscoverRoute || route is PlexListRoute || route is SettingsRoute
+        route is DiscoverRoute || route is PlexListRoute || route is SettingsRoute || route is LibraryRoute
     navigate(route) {
         if (topLevel) popUpTo<HomeRoute> { inclusive = route is HomeRoute }
         launchSingleTop = true
@@ -292,7 +295,7 @@ private fun isDebuggable(context: Context): Boolean = (context.applicationInfo.f
  * when held anywhere. Right or Back puts focus back on the page, which closes the menu: on the item the user left, where a
  * focusRestorer remembers it. If the page has nothing to take focus, Right does nothing and Back goes back instead. Back
  * never opens the menu. An empty box beside the page takes focus when nothing on the page can. It sits beside the page
- * and never around it, because a focusable box around the page swallows the Back key. Calendar, Library and Downloads
+ * and never around it, because a focusable box around the page swallows the Back key. Calendar and Downloads
  * have no page yet: they take focus and do nothing.
  */
 @Composable
@@ -370,7 +373,7 @@ private fun Shell(
                 }
                 Box(Modifier.height(39.dp)) { if (expanded) NavGroupLabel("Manage", Modifier.padding(start = 16.dp, top = 13.dp)) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NavItem("Library", { Icon(TvIcons.Library, null, tint = it) }, selected = false, expanded = expanded, onClick = {})
+                    NavItem("Library", { Icon(TvIcons.Library, null, tint = it) }, current is LibraryRoute, expanded, onClick = { onNavigate(LibraryRoute) })
                     NavItem("Downloads", { DownloadsRing(downloads, it) }, selected = false, expanded = expanded, onClick = {})
                     NavItem("Settings", { Icon(TvIcons.Settings, null, tint = it) }, current is SettingsRoute, expanded, onClick = { onNavigate(SettingsRoute) })
                 }

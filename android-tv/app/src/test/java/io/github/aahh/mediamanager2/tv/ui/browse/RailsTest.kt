@@ -21,6 +21,8 @@ import io.github.aahh.mediamanager2.tv.api.TitleWatch
 import io.github.aahh.mediamanager2.tv.api.TrendingRows
 import io.github.aahh.mediamanager2.tv.api.TvCounts
 import io.github.aahh.mediamanager2.tv.api.UpcomingMovies
+import io.github.aahh.mediamanager2.tv.downloads.LibraryDownload
+import io.github.aahh.mediamanager2.tv.downloads.LibraryDownloadState
 import io.github.aahh.mediamanager2.tv.downloads.ShowDownloading
 import io.github.aahh.mediamanager2.tv.downloads.TitleDownloads
 import io.github.aahh.mediamanager2.tv.ui.FilmRoute
@@ -391,5 +393,144 @@ class RailsTest {
         assertEquals("c", focusAfterChange("e", 4, listOf("a", "c")))
         assertNull(focusAfterChange("a", 0, emptyList()))
         assertEquals("a", focusAfterChange(null, 0, listOf("a", "c")))
+    }
+
+    private fun managed(id: Int, title: String, status: String?, tv: TvCounts? = null, movie: MovieFlags? = null, monitored: Boolean = true) =
+        if (tv != null) LibraryTitle(type = "tv", service = "sonarr", id = id, title = title, year = 2026, monitored = monitored, tv = tv, status = status)
+        else LibraryTitle(type = "movie", service = "radarr", id = id, title = title, year = 2025, monitored = monitored, movie = movie, status = status)
+
+    private val wren = managed(1, "Wren", "continuing", tv = TvCounts(8, 10, 10, 1))
+    private val longField = managed(2, "The Long Field", "continuing", tv = TvCounts(10, 10, 10, 1))
+    private val kestrel = managed(3, "Kestrel", "released", movie = MovieFlags(false, true))
+    private val saltmarsh = managed(4, "Saltmarsh", "released", movie = MovieFlags(false, true))
+    private val silverLake = managed(5, "Silver Lake", "announced", movie = MovieFlags(false, false))
+    private val tallow = managed(6, "Tallow", "upcoming", tv = TvCounts(0, 0, 8, 1))
+    private val signalBox = managed(7, "Signal Box", null, movie = MovieFlags(false, true), monitored = false)
+    private val appleRoad = managed(8, "apple Road", null, movie = MovieFlags(true, true))
+    private val glasshouse = managed(9, "Glasshouse", "deleted", movie = MovieFlags(false, true))
+    private val shelf = listOf(wren, longField, kestrel, saltmarsh, silverLake, tallow, signalBox, appleRoad, glasshouse)
+    private val shelfDownloads = mapOf(
+        "sonarr:2" to LibraryDownload(LibraryDownloadState.Stalled, 31, 1),
+        "radarr:4" to LibraryDownload(LibraryDownloadState.Downloading, 64, 0),
+    )
+
+    // Counting a title not monitored, deleted or already downloading as needing attention, not listing a stalled download
+    // first, or sorting other than A to Z ignoring case turns this red.
+    @Test
+    fun libraryChipsHoldTheRightTitlesInOrder() {
+        val view = libraryView(sortedLibrary(shelf), shelfDownloads)
+        val expected = mapOf(
+            LibraryChip.All to listOf("radarr:8", "radarr:9", "radarr:3", "radarr:4", "radarr:7", "radarr:5", "sonarr:6", "sonarr:2", "sonarr:1"),
+            LibraryChip.NeedsAttention to listOf("sonarr:2", "radarr:3", "sonarr:1"),
+            LibraryChip.Downloading to listOf("sonarr:2", "radarr:4"),
+            LibraryChip.NotOutYet to listOf("radarr:5", "sonarr:6"),
+            LibraryChip.NotMonitored to listOf("radarr:7"),
+        )
+        for ((chip, keys) in expected) assertEquals(chip.label, keys, view.chips.getValue(chip).map { it.key })
+        assertEquals(listOf(2, 1, 0, 3, 6), listOf(view.missing, view.stalled, view.blocked, view.shows, view.films))
+    }
+
+    // Counting a title in the wrong group, or leaving blocked downloads out of the Downloading chip's tag, turns this red.
+    @Test
+    fun theStalledTagCountsStalledAndBlockedTitles() {
+        fun tag(vararg downloads: Pair<String, LibraryDownloadState>) =
+            libraryView(sortedLibrary(shelf), downloads.associate { (key, state) -> key to LibraryDownload(state, 50, 0) }).tag
+        assertNull(tag("radarr:4" to LibraryDownloadState.Downloading, "radarr:3" to LibraryDownloadState.Waiting))
+        assertEquals("1 stalled", tag("sonarr:2" to LibraryDownloadState.Stalled))
+        assertEquals("1 blocked", tag("sonarr:2" to LibraryDownloadState.Blocked))
+        assertEquals(
+            "2 stalled, 1 blocked",
+            tag("sonarr:2" to LibraryDownloadState.Stalled, "radarr:4" to LibraryDownloadState.Stalled, "radarr:3" to LibraryDownloadState.Blocked),
+        )
+    }
+
+    // Checking the marks in another order than stalled, downloading, missing, not out yet, not monitored, or marking a
+    // title with nothing to report, turns this red.
+    @Test
+    fun aLibraryCardShowsOnlyItsMostUrgentMark() {
+        val missingTwo = wren
+        assertEquals(LibraryMark.DownloadProblem(31), libraryMark(missingTwo, LibraryDownload(LibraryDownloadState.Stalled, 31, 1)))
+        assertEquals(LibraryMark.DownloadProblem(100), libraryMark(kestrel, LibraryDownload(LibraryDownloadState.Blocked, 100, 0)))
+        val missingThree = wren.copy(tv = TvCounts(7, 10, 10, 1))
+        assertEquals(LibraryMark.Downloading(64), libraryMark(missingThree, LibraryDownload(LibraryDownloadState.Downloading, 64, 1)))
+        assertEquals(LibraryMark.MissingEpisodes(2), libraryMark(missingTwo, null))
+        assertEquals(LibraryMark.MissingFilm, libraryMark(kestrel, null))
+        assertEquals(LibraryMark.NotOutYet, libraryMark(silverLake, null))
+        assertEquals(LibraryMark.NotMonitored, libraryMark(silverLake.copy(monitored = false), null))
+        assertEquals(LibraryMark.NotMonitored, libraryMark(wren.copy(monitored = false), null))
+        assertNull(libraryMark(appleRoad, null))
+        assertNull(libraryMark(glasshouse, null))
+    }
+
+    // Wording a case differently from the card's mark, or colouring the wrong words, turns this red.
+    @Test
+    fun theLibraryLineSaysWhatTheCardsMarkShows() {
+        fun state(title: LibraryTitle, download: LibraryDownload? = null) = entryLine(LibraryEntry(title, download, null)).state
+        fun plain(text: String) = listOf(LinePart(text))
+        val why = LinePart(" · the Downloads page says why")
+        fun download(state: LibraryDownloadState, percent: Int?, episodes: Int = 0) = LibraryDownload(state, percent, episodes)
+
+        assertEquals(listOf(LinePart("Stalled at 31%", LineTone.Problem), why), state(longField, download(LibraryDownloadState.Stalled, 31, 1)))
+        assertEquals(listOf(LinePart("Stalled", LineTone.Problem), why), state(longField, download(LibraryDownloadState.Stalled, null, 1)))
+        assertEquals(listOf(LinePart("Downloaded but not added", LineTone.Problem), why), state(kestrel, download(LibraryDownloadState.Blocked, 100)))
+        assertEquals(plain("Downloading 64% · monitored"), state(saltmarsh, download(LibraryDownloadState.Downloading, 64)))
+        assertEquals(plain("Downloading · not monitored"), state(signalBox, download(LibraryDownloadState.Downloading, null)))
+        assertEquals(plain("Downloading 3 episodes · 40% · monitored"), state(wren, download(LibraryDownloadState.Downloading, 40, 3)))
+        assertEquals(plain("Downloading 1 episode · monitored"), state(wren, download(LibraryDownloadState.Downloading, null, 1)))
+        assertEquals(plain("Downloaded, being added to the library"), state(saltmarsh, download(LibraryDownloadState.Adding, 100)))
+        assertEquals(plain("Waiting to download · monitored"), state(saltmarsh, download(LibraryDownloadState.Waiting, null)))
+        assertEquals(listOf(LinePart("2 of 10 episodes missing", LineTone.Warning), LinePart(" · monitored")), state(wren))
+        assertEquals(listOf(LinePart("1 of 1 episode missing", LineTone.Warning), LinePart(" · monitored")), state(wren.copy(tv = TvCounts(0, 1, 1, 1))))
+        assertEquals(listOf(LinePart("Out, not here yet", LineTone.Warning), LinePart(" · monitored")), state(kestrel))
+        assertEquals(plain("Not out yet · monitored"), state(silverLake))
+        assertEquals(plain("Not monitored · 8 of 10 episodes here"), state(wren.copy(monitored = false)))
+        assertEquals(plain("Not monitored · not here"), state(signalBox))
+        assertEquals(plain("Not monitored · here"), state(signalBox.copy(movie = MovieFlags(true, true))))
+        assertEquals(plain("All 30 episodes here · monitored"), state(longField.copy(tv = TvCounts(30, 30, 30, 3))))
+        assertEquals(plain("1 episode here · monitored"), state(longField.copy(tv = TvCounts(1, 1, 1, 1))))
+        assertEquals(plain("No episodes here · monitored"), state(tallow.copy(status = "continuing")))
+        assertEquals(plain("Here · monitored"), state(appleRoad))
+        assertEquals(plain("Not here · monitored"), state(glasshouse))
+
+        assertEquals("Show · 2026", entryLine(LibraryEntry(wren, null, null)).facts)
+        assertEquals("Film · 2025", entryLine(LibraryEntry(kestrel, null, null)).facts)
+        assertEquals("Film", entryLine(LibraryEntry(kestrel.copy(year = null), null, null)).facts)
+    }
+
+    // Counting the wrong chip, dropping a part that is not 0, or ending a line without the left-out warning turns this red.
+    @Test
+    fun theLibraryLineDescribesTheFocusedChip() {
+        val view = libraryView(sortedLibrary(shelf), shelfDownloads)
+        fun line(chip: LibraryChip, from: LibraryView = view, leftOut: String? = null) = chipLine(chip, from, leftOut)
+        assertEquals(
+            StateLine("Needs attention", "3 titles", listOf(LinePart("2 missing something"), LinePart(" · "), LinePart("1 download stalled", LineTone.Problem))),
+            line(LibraryChip.NeedsAttention),
+        )
+        assertEquals(
+            StateLine("Downloading", "2 titles", listOf(LinePart("1 has stalled", LineTone.Problem), LinePart(" · the Downloads page says why"))),
+            line(LibraryChip.Downloading),
+        )
+        assertEquals(StateLine("Not out yet", "2 titles", emptyList()), line(LibraryChip.NotOutYet))
+        assertEquals(StateLine("Not monitored", "1 title", listOf(LinePart("Sonarr and Radarr won’t look for new files for these"))), line(LibraryChip.NotMonitored))
+        assertEquals(StateLine("All", "9 titles", listOf(LinePart("3 shows and 6 films"))), line(LibraryChip.All))
+        val quiet = libraryView(sortedLibrary(shelf), emptyMap())
+        assertEquals(StateLine("Downloading", "0 titles", emptyList()), line(LibraryChip.Downloading, quiet))
+
+        val leftOut = "Sonarr didn’t answer, so shows are left out"
+        assertEquals(
+            listOf(LinePart("3 shows and 6 films"), LinePart(" · "), LinePart(leftOut, LineTone.Warning)),
+            line(LibraryChip.All, leftOut = leftOut).state,
+        )
+        assertEquals(listOf(LinePart(leftOut, LineTone.Warning)), line(LibraryChip.Downloading, quiet, leftOut).state)
+
+        val filmsOnly = LibraryTitles(
+            titles = listOf(kestrel),
+            watch = LibraryWatch(kind = "ok"),
+            services = LibraryServices(sonarr = ServiceOutcome("unreachable"), radarr = ServiceOutcome("ok")),
+        )
+        assertEquals(leftOut, leftOutLine(filmsOnly))
+        assertNull(leftOutLine(filmsOnly.copy(services = LibraryServices(sonarr = ServiceOutcome("ok"), radarr = ServiceOutcome("ok")))))
+        val nothing = filmsOnly.copy(titles = emptyList(), services = LibraryServices(ServiceOutcome("unreachable"), ServiceOutcome("unreachable")))
+        assertTrue(bothServicesOut(nothing))
     }
 }
