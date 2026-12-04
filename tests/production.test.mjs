@@ -4903,7 +4903,7 @@ test('a title page gets top cast, keywords and similar titles from TMDB, saved f
     for (let turn = 0; turn < 100 && !done(); turn += 1) await new Promise((resolve) => setImmediate(resolve));
   };
 
-  // Ignoring TMDB's cast order or the top-10 cap, dropping the library id match, or building the poster URL other than the saved-image route turns this red.
+  // Ignoring TMDB's cast order or the top-10 cap, dropping the library id match, or building the poster or cast photo URL other than the saved-image route turns this red.
   await t.test('fields map from a TMDB reply', async () => {
     const cast = Array.from({ length: 12 }, (_, index) => ({ id: index + 1, name: `Actor ${index + 1}`, roles: [{ character: `Role ${index + 1}` }], ...(index === 0 ? { profile_path: '/actor1.jpg' } : {}) }));
     const recommendations = [
@@ -4914,7 +4914,7 @@ test('a title page gets top cast, keywords and similar titles from TMDB, saved f
     ];
     respond = json({ id: 95396, name: 'Severance', external_ids: { tvdb_id: 371980 }, keywords: { results: [{ id: 1, name: 'office' }] }, aggregate_credits: { cast }, recommendations: { results: recommendations } });
     const show = await page('/tmdb/tv/95396');
-    assert.deepEqual(show.cast.slice(0, 2), [{ name: 'Actor 1', character: 'Role 1', photoUrl: 'https://image.tmdb.org/t/p/w185/actor1.jpg' }, { name: 'Actor 2', character: 'Role 2', photoUrl: null }]);
+    assert.deepEqual(show.cast.slice(0, 2), [{ name: 'Actor 1', character: 'Role 1', photoUrl: '/api/images/tmdb/w185/actor1.jpg' }, { name: 'Actor 2', character: 'Role 2', photoUrl: null }]);
     assert.equal(show.cast.length, 10);
     assert.deepEqual(show.keywords, ['office']);
     assert.equal(show.similar.length, 20);
@@ -7291,7 +7291,7 @@ test('TMDB posters and backdrops are copied to our server on first request', asy
     return { app, clock, fetched, get, remote, rows, tmdb, images: join(directory, 'images') };
   };
 
-  // Fetching from TMDB on every request instead of serving the saved copy, not sharing one fetch between concurrent misses, or dropping w1280 from the allowed sizes turns this red.
+  // Fetching from TMDB on every request instead of serving the saved copy, not sharing one fetch between concurrent misses, or dropping w1280 or w185 from the allowed sizes turns this red.
   await t.test('the first request fetches from TMDB once and later requests serve the saved copy', async () => {
     const { app, fetched, get } = await setup();
     assert.equal((await app.request('/api/images/tmdb/w342/abc123.jpg')).status, 401);
@@ -7306,8 +7306,10 @@ test('TMDB posters and backdrops are copied to our server on first request', asy
     assert.deepEqual(fetched, ['https://image.tmdb.org/t/p/w342/abc123.jpg']);
     assert.equal((await get('/api/images/tmdb/w1920_and_h800_multi_faces/abc123.jpg')).status, 200);
     assert.equal((await get('/api/images/tmdb/w1280/abc123.jpg')).status, 200);
-    assert.equal(fetched.length, 3, 'each size is its own copy');
+    assert.equal((await get('/api/images/tmdb/w185/abc123.jpg')).status, 200);
+    assert.equal(fetched.length, 4, 'each size is its own copy');
     assert.equal(fetched[2], 'https://image.tmdb.org/t/p/w1280/abc123.jpg');
+    assert.equal(fetched[3], 'https://image.tmdb.org/t/p/w185/abc123.jpg');
   });
 
   // Loosening the size or file check, so a caller can steer the fetch or reach outside the image folder, turns this red.
@@ -13376,13 +13378,15 @@ test('watch screens: episode state, season order, opening episode, button words 
   const show = (episodes, rest = {}) => ({ kind: 'ok', machineIdentifier: 'm', ratingKey: 'S', leafCount: 3, viewedLeafCount: 0, nextEpisode: null, episodes, ...rest });
 
   // Reordering the checks (for example watched before partly, or on disk before aired), or comparing the air day instead of the
-  // air time (an episode airing later today would count as aired), turns a row red.
+  // air time (an episode airing later today would count as aired), or counting an episode with no air date that Plex can play
+  // as not aired, turns a row red.
   await t.test('episode state, first match wins', () => {
     const watch = show({ 1: playable(), 2: playable({ viewCount: 1 }), 3: playable({ viewOffsetMs: 21 * min, viewCount: 1 }), 5: playable() });
     const rows = [
       [episode(1, 1, 1), 'unwatched'], [episode(2, 1, 2), 'watched'], [episode(3, 1, 3), 'partly'],
       [episode(4, 1, 4), 'not-on-disk'], [episode(4, 1, 4, { hasFile: false }), 'not-on-disk'],
-      [episode(5, 1, 5, { airDate: '2026-11-19T02:00:00Z' }), 'not-aired'], [episode(5, 1, 5, { airDate: null }), 'not-aired'],
+      [episode(5, 1, 5, { airDate: '2026-11-19T02:00:00Z' }), 'not-aired'], [episode(5, 1, 5, { airDate: null }), 'unwatched'],
+      [episode(4, 1, 4, { airDate: null }), 'not-aired'],
       [episode(5, 1, 5, { airDate: '2026-11-18T20:00:00Z' }), 'not-aired'],
       [episode(5, 1, 5, { airDate: '2026-11-18T11:00:00Z' }), 'unwatched'],
     ];
@@ -13469,11 +13473,12 @@ test('watch screens: episode state, season order, opening episode, button words 
     assert.equal(unwatchedPicture({ id: 7 }, undefined, null), null);
   });
 
-  // Leaving a film's cast photo at TMDB's original size, or rewriting an address that is not TMDB's original, turns a row red.
+  // Handing the browser a TMDB address for a film's cast photo instead of our w185 copy, or rewriting an address that is not TMDB's, turns a row red.
   await t.test('cast photo at display size', () => {
     const rows = [
-      ['https://image.tmdb.org/t/p/original/abc.jpg', 'https://image.tmdb.org/t/p/w185/abc.jpg'],
-      ['https://image.tmdb.org/t/p/w185/abc.jpg', 'https://image.tmdb.org/t/p/w185/abc.jpg'],
+      ['https://image.tmdb.org/t/p/original/abc.jpg', '/api/images/tmdb/w185/abc.jpg'],
+      ['https://image.tmdb.org/t/p/w500/abc.jpg', '/api/images/tmdb/w185/abc.jpg'],
+      ['/api/images/tmdb/w185/abc.jpg', '/api/images/tmdb/w185/abc.jpg'],
       ['https://example.com/original/abc.jpg', 'https://example.com/original/abc.jpg'],
       [null, null],
     ];

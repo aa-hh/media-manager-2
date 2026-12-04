@@ -206,7 +206,7 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
         )}
       />
       <main className="isolate px-(--page-margin) pb-(--livebar)">
-        {/* Each title page counts as its own screen. Screen changes crossfade in navigation.ts; a view swap outside one, such
+        {/* Each title page and each watch screen counts as its own screen. Screen changes crossfade in navigation.ts; a view swap outside one, such
             as typing in the search box, fades in here instead. */}
         <div key={view === 'title' || view === 'watch' ? pathname : view} className={cn(!inScreenChange() && 'transition-opacity duration-(--duration-fast) ease-out starting:opacity-0')}>
         {/* Inside the keyed view, so a screen still loading its chunk blanks only itself, never the bar or a mounted screen. */}

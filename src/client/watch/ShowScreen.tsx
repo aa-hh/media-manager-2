@@ -203,6 +203,8 @@ export function ShowScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
     const heroPlayable = heroEpisode === undefined ? undefined : playableEpisode(heroEpisode, watch);
     const selectedSeason = heroEpisode?.seasonNumber;
     const mode = titlePlayMode(mediaServer, inDesktopApp(), watch, heroPlayable !== undefined);
+    // The cards' Play does not depend on the hero episode; a card dims and hides Play itself when its episode cannot play.
+    const cardMode = titlePlayMode(mediaServer, inDesktopApp(), watch, true);
     const button = heroEpisode === undefined || heroPlayable === undefined ? null : episodeButton(heroEpisode, heroPlayable);
     const openingIndex = Math.max(0, episodes.findIndex((episode) => episode.id === load.openingId));
     const now = Date.now();
@@ -325,7 +327,7 @@ export function ShowScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
                     watchedPercent={state === 'partly' && playable !== undefined ? itemMarks(playable).watched : undefined}
                     upNext={upNext?.id === episode.id}
                     airDate={state === 'not-aired' && episode.airDate !== null ? `Airs ${relativeAirDate(episode.airDate, now)}` : undefined}
-                    onPlay={mode === 'desktop' ? () => play(episode, state === 'partly' ? 'resume' : 'start') : mode === 'plex-web' ? () => openInPlex(episode) : undefined}
+                    onPlay={cardMode === 'desktop' ? () => play(episode, state === 'partly' ? 'resume' : 'start') : cardMode === 'plex-web' ? () => openInPlex(episode) : undefined}
                     onManage={() => navigate(`/series/${detail.id}`)}
                     onMouseEnter={() => follow(episode)}
                     onFocus={() => follow(episode)}

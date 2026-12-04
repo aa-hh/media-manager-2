@@ -6,10 +6,11 @@ import { itemMarks, nextEpisode, playableEpisode } from '../title/playLine';
 
 export type EpisodeState = 'not-aired' | 'not-on-disk' | 'partly' | 'watched' | 'unwatched';
 
-/** One episode's card state, first match wins; `now` is injected so the tests need no clock. The air date is Sonarr's full UTC time. */
+/** One episode's card state, first match wins; `now` is injected so the tests need no clock. The air date is Sonarr's full UTC time;
+ *  an episode with none counts as not aired only when Plex cannot play it. */
 export const episodeState = (episode: EpisodeDetail, watch: SeriesWatch, now: Date = new Date()): EpisodeState => {
-  if (episode.airDate === null || Date.parse(episode.airDate) > now.getTime()) return 'not-aired';
   const playable = playableEpisode(episode, watch);
+  if (episode.airDate === null ? playable === undefined : Date.parse(episode.airDate) > now.getTime()) return 'not-aired';
   if (playable === undefined) return 'not-on-disk';
   if (itemMarks(playable).watched !== undefined) return 'partly';
   return playable.viewCount > 0 ? 'watched' : 'unwatched';
@@ -101,11 +102,13 @@ export const movieWatched = (watch: MovieWatch): boolean => {
 export const unwatchedPicture = (episode: Pick<EpisodeDetail, 'id'>, fanArtUrls: string[] | undefined, seasonHeroUrl: string | null | undefined): string | null =>
   fanArtUrls !== undefined && fanArtUrls.length > 0 ? fanArtUrls[episode.id % fanArtUrls.length] : seasonHeroUrl ?? null;
 
-const TMDB_ORIGINAL = 'https://image.tmdb.org/t/p/original/';
+const TMDB_IMAGE = /^https:\/\/image\.tmdb\.org\/t\/p\/[^/]+\/([^/]+)$/;
 
-/** A cast photo at the size it is drawn: TMDB's original-size address becomes its w185 copy, as a show's cast already uses. */
-export const castPhotoUrl = (url: string | null): string | null =>
-  url !== null && url.startsWith(TMDB_ORIGINAL) ? `https://image.tmdb.org/t/p/w185/${url.slice(TMDB_ORIGINAL.length)}` : url;
+/** A cast photo at the size it is drawn, through our saved-image route: any TMDB size becomes our w185 copy, as a show's cast already uses. */
+export const castPhotoUrl = (url: string | null): string | null => {
+  const file = url === null ? undefined : TMDB_IMAGE.exec(url)?.[1];
+  return file === undefined ? url : `/api/images/tmdb/w185/${file}`;
+};
 
 export type RatingEntry = { site: string; text: string };
 

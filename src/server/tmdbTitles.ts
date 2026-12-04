@@ -29,7 +29,7 @@ export type TmdbTitleData =
   | { similar: SimilarTitle[] };
 
 const posterUrl = (path: string | null | undefined) => (typeof path === 'string' && path !== '' ? `/api/images/tmdb/w342/${path.replace(/^\//, '')}` : null);
-const photoUrl = (path: string | null | undefined) => (typeof path === 'string' && path !== '' ? `https://image.tmdb.org/t/p/w185${path.startsWith('/') ? path : `/${path}`}` : null);
+const photoUrl = (path: string | null | undefined) => (typeof path === 'string' && path !== '' ? `/api/images/tmdb/w185/${path.replace(/^\//, '')}` : null);
 const yearOf = (date: string | null | undefined) => {
   const year = typeof date === 'string' ? Number.parseInt(date.slice(0, 4), 10) : Number.NaN;
   return Number.isNaN(year) ? null : year;
