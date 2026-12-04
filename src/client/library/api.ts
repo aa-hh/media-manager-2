@@ -160,6 +160,8 @@ export type SeriesDetail = {
   episodes: EpisodeDetail[];
   /** Only on a series already in the library. */
   logoUrls?: string[];
+  /** Only on a series already in the library: TMDB pictures of the show, in TMDB's order. */
+  fanArtUrls?: string[];
   /** Only on a series already in the library. */
   secondVersions?: SecondVersion[];
   /** Only on a series already in the library. */

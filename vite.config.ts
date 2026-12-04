@@ -19,6 +19,30 @@ export default defineConfig({
   build: {
     outDir: 'dist/client'
   },
+  // Pre-bundled up front because a package Vite finds mid-run reloads the page and fails unrelated story tests on a cold cache.
+  optimizeDeps: {
+    include: [
+      '@base-ui/react/button',
+      '@base-ui/react/checkbox',
+      '@base-ui/react/collapsible',
+      '@base-ui/react/dialog',
+      '@base-ui/react/field',
+      '@base-ui/react/input',
+      '@base-ui/react/menu',
+      '@base-ui/react/popover',
+      '@base-ui/react/progress',
+      '@base-ui/react/radio',
+      '@base-ui/react/radio-group',
+      '@base-ui/react/select',
+      '@base-ui/react/slider',
+      '@base-ui/react/switch',
+      '@base-ui/react/tabs',
+      '@base-ui/react/toast',
+      '@base-ui/react/toggle',
+      '@base-ui/react/toggle-group',
+      '@base-ui/react/tooltip'
+    ]
+  },
   test: {
     projects: [{
       extends: true,
