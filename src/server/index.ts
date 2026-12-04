@@ -205,7 +205,7 @@ if (database !== undefined) {
   });
   const tmdbTitles = createTmdbTitles({ database, tmdb, store: titleStore });
   const fanart = createFanart(database);
-  const library = createLibrary(arr, (title) => listSecondVersionRows(openedDatabase, title), titleStore, mdblist, tmdbTitles.tvdbIdOf, createBackdrops({ database, store: titleStore, tmdbTitles, trakt, fanart }), (title) => listTrackedHitAndRun(openedDatabase, title), tmdbTitles.chips, watchStatus, (subjects) => recordOwnerSearch(openedDatabase, subjects, Date.now()), createSeasonHeroes({ store: titleStore, fanart }));
+  const library = createLibrary(arr, (title) => listSecondVersionRows(openedDatabase, title), titleStore, mdblist, tmdbTitles.tvdbIdOf, createBackdrops({ database, store: titleStore, tmdbTitles, trakt, fanart }), (title) => listTrackedHitAndRun(openedDatabase, title), tmdbTitles.chips, watchStatus, (subjects) => recordOwnerSearch(openedDatabase, subjects, Date.now()), createSeasonHeroes({ store: titleStore, fanart }), tmdbTitles.backdropPaths);
   const add = createAdd(arr, titleStore, openedDatabase);
   const discover = createDiscover({ tmdb, trakt, store: titleStore, database });
   runner.register('discover-refresh', 10 * 60_000, discover.refresh);

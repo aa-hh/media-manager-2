@@ -8,6 +8,7 @@ const LIST_TTL_MS = 5 * 60_000;
 const REFERENCE_TTL_MS = 24 * 60 * 60_000;
 // TMDB allows about 50 requests a second per address; a cold Discover load asks for a few hundred summaries at once.
 const MAX_IN_FLIGHT = 20;
+const MAX_BACKDROPS = 20;
 const DEFAULT_RETRY_AFTER_SECONDS = 2;
 const MAX_RETRY_AFTER_SECONDS = 10;
 
@@ -45,6 +46,7 @@ export type TmdbDetails = {
   tagline: string | null;
   posterPath: string | null;
   backdropPath: string | null;
+  backdropPaths: string[];
   date: string | null;
   runtime: number | null;
   status: string | null;
@@ -115,6 +117,8 @@ const parseDetails = (body: unknown, mediaType: TmdbMediaType): TmdbDetails | un
     tagline: text(body.tagline),
     posterPath: text(body.poster_path),
     backdropPath: text(body.backdrop_path),
+    // A show's pictures with no language text on them, in TMDB's order; films keep their one backdrop.
+    backdropPaths: mediaType === 'movie' ? [] : records(isRecord(body.images) ? body.images.backdrops : undefined).flatMap((image) => text(image.file_path) ?? []).slice(0, MAX_BACKDROPS),
     date: text(body.release_date) ?? text(body.first_air_date),
     runtime: number(body.runtime) ?? number(episodeRuntimes[0]),
     status: text(body.status),
@@ -247,8 +251,8 @@ export const createTmdb = (database: DatabaseSync, options: ServiceOptions & { n
   // Not cached here: title details are saved in the title store.
   const details = async (mediaType: TmdbMediaType, id: number): Promise<Result<TmdbDetails>> => {
     const operation = `the ${mediaType === 'movie' ? 'movie' : 'show'} details`;
-    const append = mediaType === 'movie' ? 'keywords,recommendations,credits' : 'keywords,recommendations,aggregate_credits,external_ids';
-    const result = await get(operation, `/${mediaType}/${id}`, { append_to_response: append });
+    const append = mediaType === 'movie' ? 'keywords,recommendations,credits' : 'keywords,recommendations,aggregate_credits,external_ids,images';
+    const result = await get(operation, `/${mediaType}/${id}`, mediaType === 'movie' ? { append_to_response: append } : { append_to_response: append, include_image_language: 'null' });
     if (result.kind !== 'ok') return result;
     const parsed = parseDetails(result.value, mediaType);
     return parsed === undefined ? { kind: 'refused', status: null, message: `${LABEL} sent no usable ${operation}.` } : { kind: 'ok', value: parsed };

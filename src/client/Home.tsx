@@ -13,6 +13,8 @@ import { cn } from './lib/utils';
 import { isPlayAddress } from './player/model';
 import { Player } from './player/Player';
 import { Overview } from './title/Overview';
+import { FilmScreen } from './watch/FilmScreen';
+import { ShowScreen } from './watch/ShowScreen';
 
 const Settings = lazyScreen(() => import('./settings/Settings').then((module) => module.Settings));
 const Calendar = lazyScreen(() => import('./calendar/Calendar').then((module) => module.Calendar));
@@ -112,6 +114,7 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
       : pathname === '/calendar' ? 'calendar'
       : pathname === '/discover' || pathname.startsWith('/discover/') ? 'discover'
         : /^\/(series|movie|title)\//.test(pathname) ? 'title'
+        : /^\/watch\/(show|movie)\/[^/]+$/.test(pathname) ? 'watch'
           : 'library';
 
   // A modified click or a middle click is left to the browser, so the link still opens in a new tab.
@@ -205,7 +208,7 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
       <main className="isolate px-(--page-margin) pb-(--livebar)">
         {/* Each title page counts as its own screen. Screen changes crossfade in navigation.ts; a view swap outside one, such
             as typing in the search box, fades in here instead. */}
-        <div key={view === 'title' ? pathname : view} className={cn(!inScreenChange() && 'transition-opacity duration-(--duration-fast) ease-out starting:opacity-0')}>
+        <div key={view === 'title' || view === 'watch' ? pathname : view} className={cn(!inScreenChange() && 'transition-opacity duration-(--duration-fast) ease-out starting:opacity-0')}>
         {/* Inside the keyed view, so a screen still loading its chunk blanks only itself, never the bar or a mounted screen. */}
         <Suspense fallback={<ScreenLoading />}>
         {view === 'play' ? null
@@ -224,6 +227,8 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
                 ? <Discover onUnauthenticated={onUnauthenticated} />
               : view === 'title'
                 ? <Overview downloads={downloadsState} onUnauthenticated={onUnauthenticated} />
+              : view === 'watch'
+                ? (pathname.startsWith('/watch/show/') ? <ShowScreen onUnauthenticated={onUnauthenticated} /> : <FilmScreen onUnauthenticated={onUnauthenticated} />)
                 : <Library downloads={downloadsState} onUnauthenticated={onUnauthenticated} />}
         </Suspense>
         </div>

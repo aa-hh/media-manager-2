@@ -14,13 +14,21 @@
     <script>
       // Light or dark before first paint, so the page never flashes the other one. The choice is Settings' Appearance,
       // kept per device; without one the page follows the system, and keeps following it (src/client/lib/theme.ts).
+      // A watch screen forces dark (data-theme-forced); a system change then leaves the page as it is.
       (function () {
         var media = window.matchMedia('(prefers-color-scheme: dark)');
         var apply = function () {
+          if (document.documentElement.dataset.themeForced) return;
           var choice = null;
           try { choice = window.localStorage.getItem('mm2.theme'); } catch (error) {}
           document.documentElement.dataset.theme = choice === 'dark' || (choice !== 'light' && media.matches) ? 'dark' : 'light';
         };
+        // A watch screen address opens dark at once, set the way forceDarkTheme() sets it, so leaving still puts the saved choice back.
+        // Keep this pattern the same as the watch route in src/client/Home.tsx, or an address with no watch screen stays dark.
+        if (/^\/watch\/(show|movie)\/[^/]+$/.test(location.pathname)) {
+          document.documentElement.dataset.themeForced = 'dark';
+          document.documentElement.dataset.theme = 'dark';
+        }
         apply();
         media.addEventListener('change', apply);
       })();
