@@ -55,6 +55,7 @@ import io.github.aahh.mediamanager2.tv.api.ApiResult
 import io.github.aahh.mediamanager2.tv.api.AuthApi
 import io.github.aahh.mediamanager2.tv.api.BrowseApi
 import io.github.aahh.mediamanager2.tv.api.LibraryApi
+import io.github.aahh.mediamanager2.tv.api.QueueApi
 import io.github.aahh.mediamanager2.tv.api.ServerClient
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsFeed
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsState
@@ -70,6 +71,7 @@ import io.github.aahh.mediamanager2.tv.ui.screens.AppDetailsScreen
 import io.github.aahh.mediamanager2.tv.ui.components.LocalServerImages
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImages
 import io.github.aahh.mediamanager2.tv.ui.screens.DiscoverScreen
+import io.github.aahh.mediamanager2.tv.ui.screens.DownloadsScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.FilmScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.HomeScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.LibraryKind
@@ -106,6 +108,8 @@ sealed interface Route
 @Serializable data class PlexListRoute(val id: String, val title: String) : Route
 @Serializable data object SettingsRoute : Route
 @Serializable data object AppDetailsRoute : Route
+/** Every download in one list, problems first (T06). */
+@Serializable data object DownloadsRoute : Route
 /** A Radarr movie's title page. */
 @Serializable data class FilmRoute(val movieId: Int) : Route
 /** A Sonarr series' title page. */
@@ -231,6 +235,9 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
             composable<FilmsRoute> { signedIn(client) { TopLevel(FilmsRoute) { LibraryScreen(LibraryKind.Films, LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<SearchRoute> { signedIn(client) { TopLevel(SearchRoute) { SearchScreen(BrowseApi(it), onNavigate = ::go) } } }
             composable<DiscoverRoute> { signedIn(client) { TopLevel(DiscoverRoute) { DiscoverScreen(BrowseApi(it), LibraryApi(it), onNavigate = ::go) } } }
+            composable<DownloadsRoute> {
+                signedIn(client) { active -> feed?.let { TopLevel(DownloadsRoute) { DownloadsScreen(it, LibraryApi(active), QueueApi(active), onNavigate = ::go) } } }
+            }
             composable<PlexListRoute> { entry ->
                 val route = entry.toRoute<PlexListRoute>()
                 signedIn(client) { TopLevel(route) { PlexListScreen(route.id, route.title, LibraryApi(it), onNavigate = ::go) } }
@@ -272,7 +279,7 @@ private fun signedIn(client: ServerClient?, content: @Composable (ServerClient) 
 // Top-level pages replace each other above Home, so Back from any of them ends at Home; title pages and the player stack.
 private fun NavHostController.navigateTo(route: Route) {
     val topLevel = route is HomeRoute || route is TvRoute || route is FilmsRoute || route is SearchRoute ||
-        route is DiscoverRoute || route is PlexListRoute || route is SettingsRoute
+        route is DiscoverRoute || route is PlexListRoute || route is SettingsRoute || route is DownloadsRoute
     navigate(route) {
         if (topLevel) popUpTo<HomeRoute> { inclusive = route is HomeRoute }
         launchSingleTop = true
@@ -292,8 +299,8 @@ private fun isDebuggable(context: Context): Boolean = (context.applicationInfo.f
  * when held anywhere. Right or Back puts focus back on the page, which closes the menu: on the item the user left, where a
  * focusRestorer remembers it. If the page has nothing to take focus, Right does nothing and Back goes back instead. Back
  * never opens the menu. An empty box beside the page takes focus when nothing on the page can. It sits beside the page
- * and never around it, because a focusable box around the page swallows the Back key. Calendar, Library and Downloads
- * have no page yet: they take focus and do nothing.
+ * and never around it, because a focusable box around the page swallows the Back key. Calendar and Library have no
+ * page yet: they take focus and do nothing.
  */
 @Composable
 private fun Shell(
@@ -371,7 +378,10 @@ private fun Shell(
                 Box(Modifier.height(39.dp)) { if (expanded) NavGroupLabel("Manage", Modifier.padding(start = 16.dp, top = 13.dp)) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NavItem("Library", { Icon(TvIcons.Library, null, tint = it) }, selected = false, expanded = expanded, onClick = {})
-                    NavItem("Downloads", { DownloadsRing(downloads, it) }, selected = false, expanded = expanded, onClick = {})
+                    NavItem(
+                        "Downloads", { DownloadsRing(downloads, it, selected = current is DownloadsRoute) }, current is DownloadsRoute, expanded,
+                        onClick = { onNavigate(DownloadsRoute) },
+                    )
                     NavItem("Settings", { Icon(TvIcons.Settings, null, tint = it) }, current is SettingsRoute, expanded, onClick = { onNavigate(SettingsRoute) })
                 }
             }
