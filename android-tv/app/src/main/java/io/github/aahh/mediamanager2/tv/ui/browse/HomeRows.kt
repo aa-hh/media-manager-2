@@ -235,7 +235,8 @@ private fun HomeRow(
             built = Int.MAX_VALUE
             return@LaunchedEffect
         }
-        // One card a frame from the start: about 9 frames, so the row is complete before the next Up or Down (240 ms).
+        // One card a frame from the start: 11 to 14 frames, so the row is usually complete before the next Up or Down
+        // (240 ms); if not, the cards left are the right-hand ones, out of sight, built at once when the row moves.
         while (built < window.count()) {
             withFrameNanos { }
             built += CARDS_PER_FRAME
@@ -293,11 +294,10 @@ private fun HomeCard(
     }
         // Only the open row's remembered card can take focus, so focus coming from the side menu lands on it.
         .then(if (focusable) Modifier.focusRequester(requester) else Modifier.focusProperties { canFocus = false })
-    // A card built out of sight loads its poster without the 200 ms fade-in nobody would see: each fade frame painted
-    // the card's layer again, 4 to 6 cards a frame after a Down. Once its row comes into sight the card turns the fade on
-    // for good: a poster already loaded comes from memory, which never fades; one still loading fades in as usual.
-    var fadeIn by remember { mutableStateOf(inSight) }
-    SideEffect { if (inSight) fadeIn = true }
+    // A card built out of sight fades its poster in only if the poster arrives once the row is in sight: each fade frame
+    // painted the card's layer again, 4 to 6 cards a frame after a Down. Decided once, so the image request never changes.
+    val sight = rememberUpdatedState(inSight)
+    val fadeIn = remember { if (inSight) null else ({ sight.value }) }
     RailCard(item, library, onOpen = { onOpen(item) }, onChanged = onChanged, modifier = placed, width = 112.dp, caption = false, fadeIn = fadeIn)
 }
 
