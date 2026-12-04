@@ -108,7 +108,7 @@ export function MovieOverview({ detail: loaded, watch, downloads, progress, onUn
       />
       <div className="flex flex-col pt-2 pb-10">
         <LabelGroup count={(detail.file === null ? 0 : 1) + detail.secondVersions.length}>Versions</LabelGroup>
-        <Table>
+        <Table aria-label="Versions">
           <RowSecondVersionHeader />
           {detail.file !== null && (
             <TrackedVersion

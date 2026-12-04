@@ -1,6 +1,6 @@
 // Figma: AppBarDesktop — https://www.figma.com/design/xXlrfBjHLkPumAfRzEFXtO/media-manager-2----design-library?node-id=13-240
 // Figma: AppBarNavItem — https://www.figma.com/design/xXlrfBjHLkPumAfRzEFXtO/media-manager-2----design-library?node-id=10-8353
-import type { ComponentProps, ReactNode } from 'react';
+import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from 'react';
 import logo from '@/assets/logos/media-manager-2.png';
 import logoOnDark from '@/assets/logos/media-manager-2-on-dark.png';
 import { cn } from '@/lib/utils';
@@ -50,6 +50,8 @@ type AppBarDesktopProps = ComponentProps<'header'> & {
   productName: ReactNode;
   /** The 48 px InputSearch; it fills the space between the name and the navigation. */
   search?: ReactNode;
+  /** The WatchButton, first in the navigation and set apart from the links. */
+  watch?: ReactNode;
   /** AppBarNavItem links. */
   nav?: ReactNode;
   navLabel?: string;
@@ -61,9 +63,27 @@ type AppBarDesktopProps = ComponentProps<'header'> & {
   signedOut?: boolean;
 };
 
-/** Top bar, 64 px, card at 70% over a 24 px blur so what scrolls under it shows through, a line under, page-margin side padding (80 px on the left in the desktop app). The 28 px logo is the small-size render, design/app-logo/small-on-light.png, or small-on-dark.png in dark mode. */
-function AppBarDesktop({ productName, search, nav, navLabel = 'Main', actions, signedOut = false, home, className, ...props }: AppBarDesktopProps) {
-  const brand = 'flex shrink-0 items-center gap-2.5 font-ui text-base font-extrabold tracking-[-0.2px] text-foreground';
+/**
+ * Top bar, 64 px, card at 70% over a 24 px blur so what scrolls under it shows through, a line under, page-margin side padding (80 px on the left in the desktop app). The 28 px logo is the small-size render, design/app-logo/small-on-light.png, or small-on-dark.png in dark mode.
+ * Below 1536 px it stacks into three rows: the name with the actions at the right, the search at full width, then the navigation as one line that scrolls sideways. It grows to fit its rows (the actions may wrap); the setup bar, with neither search nor navigation, is one row.
+ */
+function AppBarDesktop({ productName, search, watch, nav, navLabel = 'Main', actions, signedOut = false, home, className, ...props }: AppBarDesktopProps) {
+  const headerRef = useRef<HTMLElement>(null);
+  // Title pages and Discover filters read --topbar, so it must equal the bar's real height at every width and font size.
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (header === null) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty('--topbar', `${header.getBoundingClientRect().height}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--topbar');
+    };
+  }, []);
+  const brand = 'flex shrink-0 items-center gap-2.5 font-ui text-base font-extrabold tracking-[-0.2px] text-foreground max-2xl:mr-auto';
   const mark = (
     <>
       <img src={logo} alt="" width={28} height={28} className="size-7 dark:hidden" />
@@ -73,8 +93,11 @@ function AppBarDesktop({ productName, search, nav, navLabel = 'Main', actions, s
   );
   return (
     <header
+      ref={headerRef}
       className={cn(
-        'flex h-(--topbar) w-full items-center gap-6 border-b border-border bg-card/70 px-(--page-margin) backdrop-blur-[24px]',
+        'flex h-16 w-full items-center gap-6 border-b border-border bg-card/70 px-(--page-margin) backdrop-blur-[24px]',
+        // Phone: DOM order stays name, search, navigation, actions; order puts the actions on the first row.
+        'max-2xl:h-auto max-2xl:min-h-16 max-2xl:flex-wrap max-2xl:gap-3 max-2xl:py-3 max-2xl:has-[>nav]:pb-0',
         // Desktop app: the logo starts clear of the macOS window buttons, and the bar drags the window.
         'desktop:pl-20 desktop:[-webkit-app-region:drag] desktop:[&_:is(a,button,input,[role=button])]:[-webkit-app-region:no-drag]',
         className,
@@ -88,9 +111,21 @@ function AppBarDesktop({ productName, search, nav, navLabel = 'Main', actions, s
       )}
       {!signedOut && (
         <>
-          <div className="flex min-w-0 flex-1">{search}</div>
-          {nav !== undefined && <nav aria-label={navLabel} className="flex shrink-0 items-center gap-0.5">{nav}</nav>}
-          {actions !== undefined && <div className="flex shrink-0 items-center gap-3">{actions}</div>}
+          <div className="flex min-w-0 flex-1 max-2xl:order-2 max-2xl:basis-full max-2xl:empty:hidden">{search}</div>
+          {(watch !== undefined || nav !== undefined) && (
+            <nav
+              aria-label={navLabel}
+              className={cn(
+                'flex shrink-0 items-center gap-0.5',
+                // Phone: one line that scrolls sideways with no scrollbar; 4 px of bleed and 48 px of height keep focus rings unclipped.
+                'max-2xl:order-3 max-2xl:-mx-1 max-2xl:h-12 max-2xl:w-[calc(100%+8px)] max-2xl:overflow-x-auto max-2xl:px-1 max-2xl:[scrollbar-width:none] max-2xl:[&::-webkit-scrollbar]:hidden',
+              )}
+            >
+              {watch !== undefined && <span className="mr-5.5 flex shrink-0 max-2xl:mr-0.5">{watch}</span>}
+              {nav}
+            </nav>
+          )}
+          {actions !== undefined && <div className="flex shrink-0 items-center gap-3 max-2xl:order-1 max-2xl:ml-auto max-2xl:min-w-0 max-2xl:shrink max-2xl:flex-wrap max-2xl:justify-end">{actions}</div>}
         </>
       )}
     </header>

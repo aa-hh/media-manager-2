@@ -8,7 +8,7 @@ const meta = {
   tags: ['autodocs'],
   parameters: { design: { type: 'figma', url: 'https://www.figma.com/design/xXlrfBjHLkPumAfRzEFXtO/media-manager-2----design-library?node-id=10-8596' } },
   args: {
-    links: [{ label: 'Library', href: '/', onClick: fn() }],
+    links: [{ label: 'Library', href: '/library', onClick: fn() }],
     current: 'Severance',
   },
 } satisfies Meta<typeof Breadcrumb>;
@@ -25,7 +25,7 @@ export const FromDiscover: Story = { args: { links: [{ label: 'Discover', href: 
 export const TwoLevels: Story = {
   args: {
     links: [
-      { label: 'Library', href: '/', onClick: fn() },
+      { label: 'Library', href: '/library', onClick: fn() },
       { label: 'Severance', href: '/tv/1', onClick: fn() },
     ],
     current: 'Season 2',

@@ -298,7 +298,7 @@ export function TitleHeader({ subject, owned, badges, play, facts, monitored, on
   const section = fromSearch
     ? <SectionLabel label="Search" place={query === '' ? 'Results' : `“${query}”`} href="/search" onClick={(event) => { event.preventDefault(); window.history.back(); }} />
     : owned
-      ? <SectionLabel label={kindLabel} place="Library" href="/" onClick={goTo('/', { libraryKind: subject.type })} />
+      ? <SectionLabel label={kindLabel} place="Library" href="/library" onClick={goTo('/library', { libraryKind: subject.type })} />
       : <SectionLabel label={kindLabel} place="Discover" href="/discover" onClick={goTo('/discover')} />;
 
   const status = (

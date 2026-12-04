@@ -132,7 +132,7 @@ export function DeleteTitle({ target: opened, name, codeOf = () => null, onClose
     onClose();
     // Only a removed title leaves its page with nothing to show; an older server's show delete always removes.
     const removed = done?.choices.mode === 'remove' || (done?.choices.mode === undefined && current.kind === 'series');
-    if (done?.ran.deleted && removed) navigate('/');
+    if (done?.ran.deleted && removed) navigate('/library');
   };
 
   if (done !== null) {

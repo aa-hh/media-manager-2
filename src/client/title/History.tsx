@@ -90,9 +90,9 @@ export function History({ query, service, onUnauthenticated }: { query: string; 
   const { load, retry } = useTitleHistory(query, onUnauthenticated);
   const empty = historyEmpty(load, service, retry);
   return (
-    <section aria-label="History" className="flex flex-col">
+    <section className="flex flex-col">
       <LabelGroup count={load.kind === 'ready' ? load.entries.length : undefined}>History</LabelGroup>
-      <Table>
+      <Table aria-label="History">
         {load.kind === 'loading' && <SkeletonRow />}
         {load.kind === 'ready' && historyRows(load.entries)}
         {empty !== undefined && <p className="m-0 flex h-(--row) items-center px-4 font-ui text-sm text-muted-foreground">{empty}</p>}

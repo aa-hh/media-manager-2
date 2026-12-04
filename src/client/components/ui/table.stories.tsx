@@ -76,6 +76,10 @@ export const ClickableRow: Story = { render: (args) => <TrackerAccounts {...args
 
 export const SortedColumn: Story = { render: (args) => <TrackerAccounts {...args} sorted /> };
 
+// A 375 px box. The 1360 px minimum width follows the window width (below 1024 px), not this box; the fixed columns
+// alone overflow it, so the table scrolls sideways in a focusable, named region at any window width.
+export const Phone: Story = { render: (args) => <div className="w-93.75"><TrackerAccounts {...args} /></div> };
+
 export const Empty: Story = {
   render: (args) => (
     <Table {...args}>

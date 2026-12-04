@@ -7,7 +7,7 @@ const meta = {
   component: SectionLabel,
   tags: ['autodocs'],
   parameters: { design: { type: 'figma', url: 'https://www.figma.com/design/dFQMjELOx6ObLS0qOG3NCF?node-id=38-544' } },
-  args: { label: 'TV', place: 'Library', href: '/', onClick: fn() },
+  args: { label: 'TV', place: 'Library', href: '/library', onClick: fn() },
 } satisfies Meta<typeof SectionLabel>;
 
 export default meta;
