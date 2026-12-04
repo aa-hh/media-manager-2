@@ -3,6 +3,7 @@ package io.github.aahh.mediamanager2.tv.ui.components
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -107,7 +108,7 @@ fun ServerImage(
             log(true)
             if (fadeIn?.invoke() == true && state.result.dataSource != DataSource.MEMORY_CACHE) {
                 alpha = 0f
-                scope.launch { animate(0f, 1f, animationSpec = tween(200)) { value, _ -> alpha = value } }
+                scope.launch { animate(0f, 1f, animationSpec = tween(200, easing = LinearEasing)) { value, _ -> alpha = value } }
             }
             onSuccess()
         },
