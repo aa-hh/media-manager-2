@@ -224,7 +224,7 @@ function DownloadRow({ row, selected, dimmed, panel, onSelect, onOpen, onClose, 
       </div>
       {selected && item !== null && <RemoveDialog open={panel === 'remove'} row={row} item={item} onDone={onChanged} onCancel={onClose} onUnauthenticated={onUnauthenticated} />}
       {panel === 'import' && row.importable !== null && (
-        <div className="w-full border-b border-border bg-selected px-4 pt-1 pb-4">
+        <div className="w-full border-b border-border bg-selected px-4 pt-1 pb-4 max-lg:sticky max-lg:left-0 max-lg:w-(--table-view)">
           <ImportPanel
             service={row.importable.service}
             downloadId={row.importable.downloadId}

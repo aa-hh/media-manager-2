@@ -115,10 +115,12 @@ function AppBarDesktop({ productName, search, watch, nav, navLabel = 'Main', act
           {(watch !== undefined || nav !== undefined) && (
             <nav
               aria-label={navLabel}
+              // Chrome scrolls a focused link into view only when it is wholly hidden; a half-hidden one would keep its ring clipped.
+              onFocus={(event) => event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
               className={cn(
                 'flex shrink-0 items-center gap-0.5',
-                // Phone: one line that scrolls sideways with no scrollbar; 4 px of bleed and 48 px of height keep focus rings unclipped.
-                'max-2xl:order-3 max-2xl:-mx-1 max-2xl:h-12 max-2xl:w-[calc(100%+8px)] max-2xl:overflow-x-auto max-2xl:px-1 max-2xl:[scrollbar-width:none] max-2xl:[&::-webkit-scrollbar]:hidden',
+                // Phone: one line that scrolls sideways with no scrollbar; 4 px of bleed, a 4 px scroll margin and 48 px of height keep focus rings unclipped.
+                'max-2xl:order-3 max-2xl:-mx-1 max-2xl:h-12 max-2xl:w-[calc(100%+8px)] max-2xl:scroll-px-1 max-2xl:overflow-x-auto max-2xl:px-1 max-2xl:[scrollbar-width:none] max-2xl:[&::-webkit-scrollbar]:hidden',
               )}
             >
               {watch !== undefined && <span className="mr-5.5 flex shrink-0 max-2xl:mr-0.5">{watch}</span>}
