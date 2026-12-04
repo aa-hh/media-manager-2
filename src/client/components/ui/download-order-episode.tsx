@@ -13,13 +13,14 @@ const looks: Record<DownloadOrderLook, string> = {
   // Light with an outline, so a later episode never reads as skipped.
   later: 'border-faint-foreground bg-background text-foreground',
   even: 'border-subtle-foreground bg-subtle-foreground text-background',
-  unavailable: 'border-transparent bg-muted text-faint-foreground',
+  // Subtle, not faint: faint grey on muted fails the 4.5:1 contrast check.
+  unavailable: 'border-transparent bg-muted text-subtle-foreground',
 };
 
 type DownloadOrderEpisodeProps = {
   episodeNumber: number;
   look: DownloadOrderLook;
-  /** Given only when the episode can be got first: the box becomes a button named "Get E07 first". */
+  /** Given only when the episode can be got first: the box becomes a button that reads "7, Get E07 first". */
   onClick?: () => void;
   disabled?: boolean;
 };
@@ -37,12 +38,13 @@ function DownloadOrderEpisode({ episodeNumber, look, onClick, disabled = false }
     <Tooltip text={label}>
       <button
         type="button"
-        aria-label={label}
         disabled={disabled}
         onClick={onClick}
         className={cn(box, 'cursor-pointer transition-opacity duration-(--duration-fast) ease-out hover:opacity-80 focus-ring disabled:cursor-default disabled:hover:opacity-100')}
       >
         {episodeNumber}
+        {/* The spoken name keeps the visible number first, as the label-content-name check requires. */}
+        <span className="sr-only">, {label}</span>
       </button>
     </Tooltip>
   );
