@@ -480,6 +480,8 @@ export const applicationMigrations = [
     INSERT INTO search_words (search_words, rowid, name) VALUES ('delete', old.id, old.name);
     INSERT INTO search_trigrams (search_trigrams, rowid, name) VALUES ('delete', old.id, old.name);
   END;`,
+  // The saved copy of each watchlist, one row per title in the order its source lists them.
+  `CREATE TABLE watchlist_items (source TEXT NOT NULL CHECK (source IN ('trakt', 'letterboxd')), position INTEGER NOT NULL, type TEXT NOT NULL CHECK (type IN ('movie', 'tv')), tmdb_id INTEGER, imdb_id TEXT, tvdb_id INTEGER, title TEXT, year INTEGER, listed_at INTEGER, PRIMARY KEY (source, position)) STRICT;`,
   // A season pack's download order: queue lists episode numbers in download order, season_episodes every episode of the
   // season as { episodeId, episodeNumber }. A file holding two episodes has one files row per episode.
   `CREATE TABLE download_orders (

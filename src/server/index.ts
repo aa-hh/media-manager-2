@@ -35,6 +35,8 @@ import { createDiscover } from './discover/index.js';
 import { createTitleStore } from './titleStore.js';
 import { createTmdbTitles } from './tmdbTitles.js';
 import { createWatchStatus } from './watchStatus.js';
+import { createTraktSignIn, createTraktSignInRoutes } from './traktSignIn.js';
+import { createWatchlist, createWatchlistRoutes } from './watchlist.js';
 import { createSecondVersionChecks, listSecondVersionRows, listTrackedHitAndRun, VERSION_CHECK_INTERVAL_MS } from './secondVersionRows.js';
 import { createSecondVersionDelete } from './secondVersionDelete.js';
 import { createSecondVersions } from './secondVersions.js';
@@ -221,6 +223,10 @@ if (database !== undefined) {
   const add = createAdd(arr, titleStore, openedDatabase);
   const discover = createDiscover({ tmdb, trakt, store: titleStore, database });
   runner.register('discover-refresh', 10 * 60_000, discover.refresh);
+  // Connecting or disconnecting Trakt re-reads the watchlist at once.
+  const traktSignIn = createTraktSignIn({ database, trakt, now: Date.now, onChange: () => runner.trigger('watchlist-refresh') });
+  const watchlist = createWatchlist({ database, trakt, signIn: traktSignIn, titles: () => library.titles() });
+  runner.register('watchlist-refresh', 15 * 60_000, watchlist.refresh);
   const app = createApp({
     clientDirectory,
     listeningHost: host,
@@ -268,6 +274,8 @@ if (database !== undefined) {
     }),
     images: createImageRoutes(titles, tmdbImages, plex.playlistCollage, plex.titleLogo),
     cache: createCacheRoutes(database, imageDirectory, titles.reconcile),
+    watchlist: createWatchlistRoutes(watchlist),
+    traktSignIn: createTraktSignInRoutes(traktSignIn),
     webhooks: {
       secret: () => readSetting(openedDatabase, 'credentials', 'webhook.secret'),
       // Plex's events go to watch status. One receiver for Sonarr and Radarr: live downloads record every event,

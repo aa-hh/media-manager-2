@@ -64,6 +64,8 @@ export type CreateAppOptions = {
   api?: Hono;
   images?: Hono;
   cache?: Hono;
+  watchlist?: Hono;
+  traktSignIn?: Hono;
   webhooks?: {
     secret(): string | undefined;
     receive(service: 'sonarr' | 'radarr' | 'plex', payload: unknown): 'ok' | 'ignored' | 'invalid';
@@ -700,6 +702,8 @@ export const createApp = (options: CreateAppOptions) => {
   if (options.cache !== undefined) app.route('/api/cache', options.cache);
   if (options.setup !== undefined) app.route('/api/setup', options.setup);
   if (options.api !== undefined) app.route('/api', options.api);
+  if (options.watchlist !== undefined) app.route('/api', options.watchlist);
+  if (options.traktSignIn !== undefined) app.route('/api', options.traktSignIn);
   app.all('/api', (context) => context.json({ error: 'not_found' }, 404));
   app.all('/api/*', (context) => context.json({ error: 'not_found' }, 404));
 

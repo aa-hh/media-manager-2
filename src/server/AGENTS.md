@@ -20,7 +20,7 @@ Routes, jobs and SQLite storage behind `services/`. Never move or delete a file 
 
 - `index.ts`, `app.ts`, `cli.ts`, `auth.ts`, `deviceLogs.ts`, `events.ts`, `jobs.ts` → startup, routes, sign-in, TV logs, jobs.
 - `database.ts`, `settings.ts`, `preferences.ts`, `owner.ts`, `dependencies.ts`, `backup.ts`, `backupDestination.ts` → storage, backups.
-- `setup.ts`, `connections.ts`, `trackerSettings.ts`, `playback.ts` → setup, settings, playback routes.
+- `setup.ts`, `connections.ts`, `trackerSettings.ts`, `playback.ts`, `traktSignIn.ts`, `watchlist.ts` → setup, settings, playback, watchlist routes.
 - `grabs.ts`, `replace.ts`, `protection.ts`, `releases.ts`, `releaseDetails.ts`, `searches.ts` → searching, grabbing, replace, protection.
 - `torrents.ts`, `torrentGrabs.ts`, `torrentFiles.ts`, `stalls.ts`, `trackers.ts`, `relink.ts` → rTorrent poll, fixes, removal.
 - `imports.ts`, `manualImport.ts`, `assignments.ts` → blocked imports, import by hand.

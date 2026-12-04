@@ -40,6 +40,8 @@ const tmdbModuleUrl = new URL('../dist/server/services/tmdb.js', import.meta.url
 const connectionModuleUrl = new URL('../dist/server/services/connection.js', import.meta.url).href;
 const logModuleUrl = new URL('../dist/server/log.js', import.meta.url).href;
 const traktModuleUrl = new URL('../dist/server/services/trakt.js', import.meta.url).href;
+const traktSignInModuleUrl = new URL('../dist/server/traktSignIn.js', import.meta.url).href;
+const watchlistModuleUrl = new URL('../dist/server/watchlist.js', import.meta.url).href;
 const fanartModuleUrl = new URL('../dist/server/services/fanart.js', import.meta.url).href;
 const clearCacheModuleUrl = new URL('../dist/server/clearCache.js', import.meta.url).href;
 const backdropsModuleUrl = new URL('../dist/server/backdrops.js', import.meta.url).href;
@@ -3746,6 +3748,100 @@ test('the Trakt check sends the Client ID only to Trakt and classifies each answ
     }
   });
 
+  const clientSecret = `trakt-secret-${process.pid}-distinctive`;
+  const tokenReply = { access_token: 'access-1', token_type: 'bearer', expires_in: 7776000, refresh_token: 'refresh-1', scope: 'public', created_at: 1800000000 };
+  const recording = (respond) => {
+    const calls = [];
+    const fetch = async (url, init) => {
+      calls.push({ url: new URL(String(url)), init, headers: new Headers(init.headers), body: init.body === undefined ? undefined : JSON.parse(init.body) });
+      return respond();
+    };
+    return { calls, fetch };
+  };
+  const onlyToTrakt = (calls) => {
+    for (const call of calls) {
+      assert.equal(call.url.origin, 'https://api.trakt.tv');
+      assert.equal(call.init.redirect, 'error');
+      for (const secret of [clientSecret, 'refresh-0', 'device-code-1', 'access-0']) assert.equal(call.url.href.includes(secret), false);
+    }
+  };
+
+  // Mapping a device-token answer to the wrong kind, asking Trakt without the Client Secret, or sending it to another host turns this red.
+  await t.test('deviceToken maps each Trakt answer to its kind', async () => {
+    const unset = recording(() => assert.fail('unexpected request'));
+    assert.equal((await createTrakt(database, { fetch: unset.fetch }).deviceToken('device-code-1')).kind, 'not_configured');
+    setSetting(database, 'credentials', 'trakt.clientSecret', clientSecret);
+    const rows = [
+      [() => responseJson(tokenReply), 'ok'],
+      [() => responseJson({ error: 'authorization_pending' }, 400), 'pending'],
+      [() => responseJson({}, 429), 'slow_down'],
+      [() => responseJson({}, 410), 'expired'],
+      [() => responseJson({}, 418), 'denied'],
+      [() => responseJson({}, 404), 'rejected'],
+      [() => responseJson({}, 409), 'rejected'],
+      [() => responseJson({}, 500), 'unreachable'],
+      [() => { throw new TypeError('fetch failed'); }, 'unreachable'],
+      [() => responseJson({ ...tokenReply, access_token: undefined }), 'unreachable'],
+      [() => responseJson({ ...tokenReply, expires_in: 0 }), 'unreachable'],
+    ];
+    const sent = [];
+    for (const [respond, kind] of rows) {
+      const { calls, fetch } = recording(respond);
+      const result = await createTrakt(database, { fetch }).deviceToken('device-code-1');
+      assert.equal(result.kind, kind, kind);
+      if (kind === 'ok') assert.deepEqual(result.value, { accessToken: 'access-1', refreshToken: 'refresh-1', expiresIn: 7776000 });
+      sent.push({ href: calls[0].url.href, method: calls[0].init.method, body: calls[0].body });
+      onlyToTrakt(calls);
+      assert.equal(JSON.stringify(result).includes(clientSecret), false);
+    }
+    assert.deepEqual(sent, rows.map(() => ({ href: 'https://api.trakt.tv/oauth/device/token', method: 'POST', body: { code: 'device-code-1', client_id: clientId, client_secret: clientSecret } })));
+  });
+
+  // Adding, dropping or renaming a refresh body field, or reading 400 or 401 as anything but rejected, turns this red.
+  await t.test('refreshTokens sends exactly the five body fields', async () => {
+    const { calls, fetch } = recording(() => responseJson({ ...tokenReply, access_token: 'access-2', refresh_token: 'refresh-2' }));
+    const result = await createTrakt(database, { fetch }).refreshTokens('refresh-0');
+    assert.deepEqual(result, { kind: 'ok', value: { accessToken: 'access-2', refreshToken: 'refresh-2', expiresIn: 7776000 } });
+    assert.equal(calls[0].url.href, 'https://api.trakt.tv/oauth/token');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.deepEqual(calls[0].body, { refresh_token: 'refresh-0', client_id: clientId, client_secret: clientSecret, redirect_uri: 'urn:ietf:wg:oauth:2.0:oob', grant_type: 'refresh_token' });
+    onlyToTrakt(calls);
+    for (const [status, kind] of [[400, 'rejected'], [401, 'rejected'], [403, 'unreachable'], [500, 'unreachable']]) {
+      const failed = await createTrakt(database, { fetch: async () => responseJson({ error: 'invalid_grant' }, status) }).refreshTokens('refresh-0');
+      assert.equal(failed.kind, kind, String(status));
+    }
+  });
+
+  // Dropping the bearer or Client ID header, misreading an id, or reading a signed-in 401 as rejected turns this red.
+  await t.test('watchlist sends the bearer and Client ID headers and reads tmdb, imdb and tvdb', async () => {
+    const { calls, fetch } = recording(() => responseJson(calls.at(-1).url.pathname.endsWith('/movies') ? [
+      { rank: 1, id: 101, listed_at: '2026-11-20T10:00:00.000Z', notes: null, type: 'movie', movie: { title: 'Arrival', year: 2016, ids: { trakt: 1, slug: 'arrival-2016', imdb: 'tt2543164', tmdb: 329865 } } },
+      { rank: 2, id: 102, listed_at: '2026-11-21T10:00:00.000Z', notes: null, type: 'episode', episode: { title: 'Half Loop', ids: { trakt: 9 } } },
+    ] : [
+      { rank: 1, id: 201, listed_at: '2026-11-22T10:00:00.000Z', notes: null, type: 'show', show: { title: 'Severance', year: 2022, ids: { trakt: 2, slug: 'severance', tvdb: 371980, imdb: 'tt11280740', tmdb: 95396 } } },
+    ]));
+    const trakt = createTrakt(database, { fetch });
+    assert.deepEqual(await trakt.watchlist('movie', 'access-0'), { kind: 'ok', value: [
+      { type: 'movie', tmdbId: 329865, imdbId: 'tt2543164', tvdbId: null, title: 'Arrival', year: 2016, listedAt: Date.parse('2026-11-20T10:00:00.000Z') },
+    ] });
+    assert.deepEqual(await trakt.watchlist('tv', 'access-0'), { kind: 'ok', value: [
+      { type: 'tv', tmdbId: 95396, imdbId: 'tt11280740', tvdbId: 371980, title: 'Severance', year: 2022, listedAt: Date.parse('2026-11-22T10:00:00.000Z') },
+    ] });
+    assert.deepEqual(calls.map((call) => call.url.href), ['https://api.trakt.tv/sync/watchlist/movies', 'https://api.trakt.tv/sync/watchlist/shows']);
+    for (const call of calls) {
+      assert.equal(call.headers.get('authorization'), 'Bearer access-0');
+      assert.equal(call.headers.get('trakt-api-key'), clientId);
+      assert.equal(call.headers.get('trakt-api-version'), '2');
+    }
+    onlyToTrakt(calls);
+    const account = await createTrakt(database, { fetch: async () => responseJson({ user: { username: 'owner', private: false } }) }).account('access-0');
+    assert.deepEqual(account, { kind: 'ok', value: { username: 'owner' } });
+    const expired = await createTrakt(database, { fetch: async () => responseJson({}, 401) }).watchlist('movie', 'access-0');
+    assert.equal(expired.kind, 'refused');
+    assert.equal(expired.status, 401);
+    assert.equal((await createTrakt(database, { fetch: async () => responseJson({}, 403) }).watchlist('movie', 'access-0')).kind, 'rejected');
+  });
+
   // Calling Trakt before a Client ID is saved turns this red.
   await t.test('list and genres send nothing without a Client ID', async () => {
     setSetting(database, 'credentials', 'trakt.clientId', '');
@@ -3753,6 +3849,289 @@ test('the Trakt check sends the Client ID only to Trakt and classifies each answ
     assert.equal((await trakt.list({ type: 'movie', kind: 'trending', limit: 5 })).kind, 'not_configured');
     assert.equal((await trakt.genres('movie')).kind, 'not_configured');
   });
+});
+
+// Polling Trakt more than once per interval, saving the tokens apart, losing the saved refresh token, sending two refreshes
+// for concurrent callers, or putting a token, the device code or the Client Secret in a reply turns this red.
+test('Trakt sign-in waits on a typed code, keeps the token fresh and never shows a secret', async () => {
+  const { applicationMigrations, migrateDatabase } = await import(databaseModuleUrl);
+  const { getSetting, setSetting } = await import(settingsModuleUrl);
+  const { createTrakt } = await import(traktModuleUrl);
+  const { createTraktSignIn, createTraktSignInRoutes } = await import(traktSignInModuleUrl);
+  const database = new DatabaseSync(':memory:');
+  migrateDatabase(database, applicationMigrations);
+  const clock = { value: 1_800_000_000_000 };
+  const clientSecret = `trakt-secret-${process.pid}-distinctive`;
+  const deviceCode = `device-code-${process.pid}-distinctive`;
+  const calls = [];
+  const answers = {};
+  const traktFetch = async (url, init) => {
+    const { origin, pathname } = new URL(String(url));
+    assert.equal(origin, 'https://api.trakt.tv');
+    calls.push(pathname);
+    return answers[pathname]();
+  };
+  const count = (pathname) => calls.filter((call) => call === pathname).length;
+  let changes = 0;
+  const trakt = createTrakt(database, { fetch: traktFetch, now: () => clock.value });
+  const traktSignIn = createTraktSignIn({ database, trakt, now: () => clock.value, onChange: () => { changes += 1; } });
+  // The app keeps its own clock, so moving Trakt's months ahead never expires the session.
+  const { app } = await makeApp({ database, api: createTraktSignInRoutes(traktSignIn) });
+  const { session } = await signIn(app);
+  const replies = [];
+  const send = async (method, cookie = session) => {
+    const response = await app.request('/api/trakt/sign-in', { method, headers: { ...jsonHeaders(), ...(cookie === null ? {} : { Cookie: cookie }) }, ...(method === 'POST' ? { body: '{}' } : {}) });
+    const text = await response.text();
+    replies.push(text);
+    return { status: response.status, body: text === '' ? null : JSON.parse(text) };
+  };
+  const saved = (key) => getSetting(database, 'credentials', key);
+  const tokens = (access, refresh, expiresIn = 7776000) => () => responseJson({ access_token: access, token_type: 'bearer', expires_in: expiresIn, refresh_token: refresh, scope: 'public', created_at: 1800000000 });
+  answers['/oauth/device/code'] = () => responseJson({ device_code: deviceCode, user_code: 'ABCD1234', verification_url: 'https://trakt.tv/activate', expires_in: 600, interval: 5 });
+  answers['/users/settings'] = () => responseJson({ user: { username: 'owner' } });
+  const waitingFor = (startedAt) => ({ state: 'code', userCode: 'ABCD1234', verificationUrl: 'https://trakt.tv/activate', expiresAt: startedAt + 600_000 });
+
+  // The three routes need a session.
+  for (const method of ['GET', 'POST', 'DELETE']) assert.equal((await send(method, null)).status, 401);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'signed_out' } });
+
+  // Without the Client ID and Client Secret no code is asked for; a refused or failed code request is a 502.
+  assert.deepEqual(await send('POST'), { status: 409, body: { error: 'not_configured' } });
+  setSetting(database, 'credentials', 'trakt.clientId', 'client-id-1');
+  assert.deepEqual(await send('POST'), { status: 409, body: { error: 'not_configured' } });
+  setSetting(database, 'credentials', 'trakt.clientSecret', clientSecret);
+  assert.equal(calls.length, 0);
+  const goodCode = answers['/oauth/device/code'];
+  answers['/oauth/device/code'] = () => responseJson({}, 403);
+  assert.deepEqual(await send('POST'), { status: 502, body: { error: 'rejected' } });
+  answers['/oauth/device/code'] = () => { throw new TypeError('fetch failed'); };
+  assert.deepEqual(await send('POST'), { status: 502, body: { error: 'unreachable' } });
+  answers['/oauth/device/code'] = goodCode;
+
+  // Each way a waiting code ends without approval reports failed with its reason; expiry asks Trakt nothing.
+  const failures = [
+    [600_000, () => assert.fail('unexpected poll'), 'expired'],
+    [5_000, () => responseJson({}, 418), 'denied'],
+    [5_000, () => responseJson({}, 404), 'rejected'],
+  ];
+  for (const [elapsed, answer, reason] of failures) {
+    answers['/oauth/device/token'] = answer;
+    assert.deepEqual(await send('POST'), { status: 200, body: waitingFor(clock.value) });
+    clock.value += elapsed;
+    assert.deepEqual(await send('GET'), { status: 200, body: { state: 'failed', reason } });
+  }
+  assert.equal(count('/oauth/device/token'), 2);
+
+  // Before the interval no poll; pending waits one interval, slow down two; approval saves the tokens and the username.
+  const startedAt = clock.value;
+  assert.deepEqual(await send('POST'), { status: 200, body: waitingFor(startedAt) });
+  clock.value += 4_999;
+  assert.deepEqual(await send('GET'), { status: 200, body: waitingFor(startedAt) });
+  assert.equal(count('/oauth/device/token'), 2);
+  answers['/oauth/device/token'] = () => responseJson({ error: 'authorization_pending' }, 400);
+  clock.value += 1;
+  assert.deepEqual(await send('GET'), { status: 200, body: waitingFor(startedAt) });
+  clock.value += 4_999;
+  await send('GET');
+  assert.equal(count('/oauth/device/token'), 3);
+  answers['/oauth/device/token'] = () => responseJson({}, 429);
+  clock.value += 1;
+  await send('GET');
+  clock.value += 5_000;
+  await send('GET');
+  assert.equal(count('/oauth/device/token'), 4);
+  // Two status reads at the same moment starting a poll each, instead of sharing one, turns this red.
+  answers['/oauth/device/token'] = () => responseJson({ error: 'authorization_pending' }, 400);
+  clock.value += 5_000;
+  assert.deepEqual(await Promise.all([traktSignIn.status(), traktSignIn.status()]), [waitingFor(startedAt), waitingFor(startedAt)]);
+  assert.equal(count('/oauth/device/token'), 5);
+  answers['/oauth/device/token'] = tokens('access-1', 'refresh-1');
+  clock.value += 5_000;
+  // A status read that skips waiting for a poll still looking up the account turns this red.
+  let releaseAccount;
+  answers['/users/settings'] = () => new Promise((resolve) => { releaseAccount = () => resolve(responseJson({ user: { username: 'owner' } })); });
+  const first = traktSignIn.status();
+  for (let turn = 0; releaseAccount === undefined; turn += 1) {
+    if (turn === 1000) assert.fail('the account lookup never started');
+    await new Promise(setImmediate);
+  }
+  const second = traktSignIn.status();
+  releaseAccount();
+  assert.deepEqual(await first, { state: 'connected', username: 'owner' });
+  assert.deepEqual(await second, { state: 'connected', username: 'owner' });
+  answers['/users/settings'] = () => responseJson({ user: { username: 'owner' } });
+  assert.equal(count('/oauth/device/token'), 6);
+  assert.deepEqual([saved('trakt.accessToken'), saved('trakt.refreshToken'), saved('trakt.tokenExpiresAt'), saved('trakt.username')], ['access-1', 'refresh-1', String(clock.value + 7776000 * 1000), 'owner']);
+  assert.equal(changes, 1);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'connected', username: 'owner' } });
+
+  // A token more than 60 minutes from expiry is used as saved; within 60 minutes one shared refresh replaces both tokens.
+  const expiresAt = Number(saved('trakt.tokenExpiresAt'));
+  answers['/oauth/token'] = tokens('access-2', 'refresh-2', 86400);
+  clock.value = expiresAt - 60 * 60_000 - 1;
+  assert.equal(await traktSignIn.accessToken(), 'access-1');
+  assert.equal(count('/oauth/token'), 0);
+  clock.value += 1;
+  assert.deepEqual(await Promise.all([traktSignIn.accessToken(), traktSignIn.accessToken()]), ['access-2', 'access-2']);
+  assert.equal(count('/oauth/token'), 1);
+  assert.deepEqual([saved('trakt.accessToken'), saved('trakt.refreshToken'), saved('trakt.tokenExpiresAt')], ['access-2', 'refresh-2', String(clock.value + 86400 * 1000)]);
+
+  // An unreachable refresh keeps everything: the saved token until it expires, then nothing.
+  answers['/oauth/token'] = () => responseJson({}, 503);
+  assert.equal(await traktSignIn.accessToken(true), 'access-2');
+  clock.value = Number(saved('trakt.tokenExpiresAt'));
+  assert.equal(await traktSignIn.accessToken(), undefined);
+  assert.deepEqual([saved('trakt.accessToken'), saved('trakt.refreshToken')], ['access-2', 'refresh-2']);
+  assert.equal(changes, 1);
+
+  // A refused refresh deletes all four saved values and reports why.
+  answers['/oauth/token'] = () => responseJson({ error: 'invalid_grant' }, 401);
+  assert.equal(await traktSignIn.accessToken(true), undefined);
+  assert.deepEqual(['trakt.accessToken', 'trakt.refreshToken', 'trakt.tokenExpiresAt', 'trakt.username'].map(saved), [undefined, undefined, undefined, undefined]);
+  assert.equal(changes, 2);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'failed', reason: 'refresh_refused' } });
+
+  // Disconnect deletes the saved values without asking Trakt.
+  answers['/oauth/device/token'] = tokens('access-3', 'refresh-3');
+  await send('POST');
+  clock.value += 5_000;
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'connected', username: 'owner' } });
+  const before = calls.length;
+  assert.deepEqual(await send('DELETE'), { status: 204, body: null });
+  assert.equal(calls.length, before);
+  assert.deepEqual(['trakt.accessToken', 'trakt.refreshToken', 'trakt.tokenExpiresAt', 'trakt.username'].map(saved), [undefined, undefined, undefined, undefined]);
+  assert.equal(changes, 4);
+  assert.deepEqual(await send('GET'), { status: 200, body: { state: 'signed_out' } });
+
+  for (const reply of replies) {
+    for (const secret of [clientSecret, deviceCode, 'access-1', 'refresh-1', 'access-2', 'refresh-2', 'access-3', 'refresh-3']) assert.equal(reply.includes(secret), false, reply);
+  }
+});
+
+// Listing a title that is missing, has no file, is unmatched in Plex or was started, dropping saved rows on a failed
+// refresh, or retrying a 401 without one forced token refresh turns this red.
+test('the watchlist lists only unstarted library titles Plex matched and keeps its copy through Trakt failures', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { setSetting } = await import(settingsModuleUrl);
+  const { createLibrary } = await import(libraryModuleUrl);
+  const { createTitleStore } = await import(titleStoreModuleUrl);
+  const { createPlex } = await import(plexModuleUrl);
+  const { createWatchStatus } = await import(watchStatusModuleUrl);
+  const { createTrakt } = await import(traktModuleUrl);
+  const { createTraktSignIn } = await import(traktSignInModuleUrl);
+  const { createWatchlist, createWatchlistRoutes } = await import(watchlistModuleUrl);
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-watchlist-'));
+  const database = openDatabase(join(root, 'media-manager.sqlite'));
+  t.after(async () => {
+    database.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const { fake, ...services } = connectArr(database);
+  setSetting(database, 'serviceAddresses', 'plex.url', 'http://plex.test');
+  setSetting(database, 'credentials', 'plex.token', 'plex-token');
+  setSetting(database, 'credentials', 'trakt.clientId', 'client-id-1');
+  setSetting(database, 'credentials', 'trakt.clientSecret', 'client-secret-1');
+  const clock = { value: 1_800_000_000_000 };
+  setSetting(database, 'credentials', 'trakt.accessToken', 'access-1');
+  setSetting(database, 'credentials', 'trakt.refreshToken', 'refresh-1');
+  setSetting(database, 'credentials', 'trakt.tokenExpiresAt', String(clock.value + 30 * 86_400_000));
+
+  const film = (tmdb, listedAt) => ({ listed_at: listedAt, type: 'movie', movie: { title: `Film ${tmdb}`, year: 2024, ids: { trakt: tmdb, tmdb, imdb: `tt${tmdb}` } } });
+  const show = (tmdb, tvdb, listedAt) => ({ listed_at: listedAt, type: 'show', show: { title: `Show ${tmdb}`, year: 2024, ids: { trakt: tmdb, tmdb, tvdb } } });
+  const plexFilm = (tmdb, extra = {}) => ({ ratingKey: `m${tmdb}`, type: 'movie', Guid: [{ id: `tmdb://${tmdb}` }], ...extra });
+  const plexShow = (tvdb, viewedLeafCount) => ({ ratingKey: `s${tvdb}`, type: 'show', Guid: [{ id: `tvdb://${tvdb}` }], leafCount: 8, viewedLeafCount });
+  // Each row: what it covers, its Trakt watchlist entry, its Radarr or Sonarr record, its Plex item, and the entry it lists.
+  const rows = [
+    ['film with a file, matched, unplayed', film(1001, '2026-11-01T00:00:00.000Z'), movieRecord({ id: 1, tmdbId: 1001, hasFile: true }), plexFilm(1001), { service: 'radarr', id: 1, sources: ['trakt'] }],
+    ['film not in the library', film(1002, '2026-11-02T00:00:00.000Z'), null, plexFilm(1002), null],
+    ['film without a file', film(1003, '2026-11-03T00:00:00.000Z'), movieRecord({ id: 3, tmdbId: 1003, hasFile: false }), plexFilm(1003), null],
+    ['film Plex did not match', film(1004, '2026-11-04T00:00:00.000Z'), movieRecord({ id: 4, tmdbId: 1004, hasFile: true }), null, null],
+    ['film with a play', film(1005, '2026-11-05T00:00:00.000Z'), movieRecord({ id: 5, tmdbId: 1005, hasFile: true }), plexFilm(1005, { viewCount: 1 }), null],
+    ['film with a resume point', film(1006, '2026-11-06T00:00:00.000Z'), movieRecord({ id: 6, tmdbId: 1006, hasFile: true }), plexFilm(1006, { viewOffset: 60_000, duration: 6_000_000 }), null],
+    ['show with files, matched, nothing watched', show(2001, 3001, '2026-11-07T00:00:00.000Z'), seriesRecord({ id: 11, tmdbId: 2001, tvdbId: 3001, statistics: { episodeFileCount: 4 } }), plexShow(3001, 0), { service: 'sonarr', id: 11, sources: ['trakt'] }],
+    ['show with one watched episode', show(2002, 3002, '2026-11-08T00:00:00.000Z'), seriesRecord({ id: 12, tmdbId: 2002, tvdbId: 3002, statistics: { episodeFileCount: 4 } }), plexShow(3002, 1), null],
+  ];
+  fake.radarr.state.movies = rows.flatMap(([, entry, record]) => (record !== null && entry.type === 'movie' ? [record] : []));
+  fake.sonarr.state.series = rows.flatMap(([, entry, record]) => (record !== null && entry.type === 'show' ? [record] : []));
+  const plexFilms = rows.flatMap(([, entry, , item]) => (item !== null && entry.type === 'movie' ? [item] : []));
+  const plexShows = rows.flatMap(([, entry, , item]) => (item !== null && entry.type === 'show' ? [item] : []));
+  const plexFetch = async (url) => {
+    const { pathname, searchParams } = new URL(String(url));
+    const answers = {
+      '/': { machineIdentifier: 'plex-machine-1', version: '1.41.0' },
+      '/library/sections': { Directory: [{ key: '1', type: 'movie' }, { key: '2', type: 'show' }] },
+      '/library/sections/1/all': { Metadata: plexFilms },
+      '/library/sections/2/all': { Metadata: searchParams.get('type') === '2' ? plexShows : [] },
+      '/hubs/continueWatching/items': { Metadata: [] },
+    };
+    const body = answers[pathname];
+    return body === undefined ? new Response('', { status: 404 }) : new Response(JSON.stringify({ MediaContainer: body }), { status: 200 });
+  };
+  let plexOn = true;
+  const watchStatus = createWatchStatus({ plex: createPlex(database, { fetch: plexFetch }), enabled: () => plexOn, now: () => clock.value, sleep: () => new Promise(() => {}), events: { publish: () => {} }, webhookUrl: () => undefined });
+  const library = createLibrary(services, () => [], createTitleStore(database), undefined, undefined, undefined, undefined, undefined, watchStatus);
+
+  const traktCalls = [];
+  const traktAnswers = {
+    '/sync/watchlist/movies': () => responseJson(rows.flatMap(([, entry]) => (entry.type === 'movie' ? [entry] : []))),
+    '/sync/watchlist/shows': () => responseJson(rows.flatMap(([, entry]) => (entry.type === 'show' ? [entry] : []))),
+    '/oauth/token': () => responseJson({ access_token: 'access-2', token_type: 'bearer', expires_in: 7776000, refresh_token: 'refresh-2', scope: 'public', created_at: 1800000000 }),
+  };
+  const trakt = createTrakt(database, { now: () => clock.value, fetch: async (url, init) => {
+    const { pathname } = new URL(String(url));
+    traktCalls.push(`${pathname} ${new Headers(init.headers).get('authorization') ?? ''}`.trim());
+    return traktAnswers[pathname]();
+  } });
+  const traktSignIn = createTraktSignIn({ database, trakt, now: () => clock.value, onChange: () => {} });
+  const watchlist = createWatchlist({ database, trakt, signIn: traktSignIn, titles: () => library.titles() });
+  const routes = createWatchlistRoutes(watchlist);
+  const list = async () => (await routes.request('/watchlist')).json();
+  const listed = rows.flatMap(([, , , , entry]) => (entry === null ? [] : [entry])).reverse();
+  const savedRows = () => database.prepare("SELECT COUNT(*) AS count FROM watchlist_items WHERE source = 'trakt'").get().count;
+
+  await watchlist.refresh();
+  assert.deepEqual(await list(), { items: listed, trakt: 'ok' });
+  assert.equal(savedRows(), rows.length);
+
+  plexOn = false;
+  assert.deepEqual(await list(), { items: [], trakt: 'ok' });
+  plexOn = true;
+
+  // A failed refresh keeps the earlier rows and reports failed.
+  traktAnswers['/sync/watchlist/movies'] = () => responseJson({}, 500);
+  await watchlist.refresh();
+  assert.deepEqual(await list(), { items: listed, trakt: 'failed' });
+  assert.equal(savedRows(), rows.length);
+
+  // A 401 leads to one forced token refresh and one retry of both lists with the new token.
+  let expired = true;
+  traktAnswers['/sync/watchlist/movies'] = () => {
+    if (!expired) return responseJson([rows[0][1]]);
+    expired = false;
+    return responseJson({}, 401);
+  };
+  traktCalls.length = 0;
+  await watchlist.refresh();
+  assert.deepEqual(traktCalls, [
+    '/sync/watchlist/movies Bearer access-1',
+    '/sync/watchlist/shows Bearer access-1',
+    '/oauth/token',
+    '/sync/watchlist/movies Bearer access-2',
+    '/sync/watchlist/shows Bearer access-2',
+  ]);
+  assert.deepEqual(await list(), { items: [listed[0], listed[1]], trakt: 'ok' });
+
+  // Disconnecting then refreshing empties the saved copy.
+  traktAnswers['/sync/watchlist/movies'] = () => responseJson({}, 500);
+  await watchlist.refresh();
+  assert.equal((await list()).trakt, 'failed');
+  traktSignIn.disconnect();
+  await watchlist.refresh();
+  assert.deepEqual(await list(), { items: [], trakt: 'signed_out' });
+  assert.equal(savedRows(), 0);
+  // A signed-out refresh that leaves the earlier failure marked turns this red: signing in again reports failed before any refresh.
+  setSetting(database, 'credentials', 'trakt.refreshToken', 'refresh-3');
+  assert.equal((await list()).trakt, 'ok');
 });
 
 test('MDBList ratings fill the show page by site, are saved for a week and never fail the page', async (t) => {
@@ -5096,7 +5475,7 @@ test('the settings screen shows addresses, hides credentials, saves known keys a
   // Asking for an MDBList address, which is fixed, turns this red.
   assert.deepEqual(services[6], { service: 'mdblist', serviceAddresses: {}, credentials: { 'mdblist.apiKey': false } });
   // Asking for a Trakt address, which is fixed, turns this red.
-  assert.deepEqual(services[7], { service: 'trakt', serviceAddresses: {}, credentials: { 'trakt.clientId': false } });
+  assert.deepEqual(services[7], { service: 'trakt', serviceAddresses: {}, credentials: { 'trakt.clientId': false, 'trakt.clientSecret': false } });
   // Asking for a fanart.tv address, which is fixed, turns this red.
   assert.deepEqual(services[8], { service: 'fanart', serviceAddresses: {}, credentials: { 'fanart.apiKey': false } });
 
