@@ -16,6 +16,7 @@ fun openRoute(item: RailItem): Route? = when (item) {
     is RailItem.Title -> if (item.title.service == "sonarr") ShowRoute(item.title.id) else FilmRoute(item.title.id)
     is RailItem.PlexList -> PlexListRoute(item.playlist.id, item.playlist.title)
     is RailItem.Found -> item.result.libraryId?.let { if (item.result.type == "tv") ShowRoute(it) else FilmRoute(it) }
+    is RailItem.Tagged -> if (item.service == "sonarr") ShowRoute(item.id) else FilmRoute(item.id)
 }
 
 /** A Trakt title to offer in the add dialog. */
@@ -42,6 +43,7 @@ fun summaryReader(library: LibraryApi): suspend (RailItem) -> Summary? = { item 
         } else {
             (library.movie(item.title.id) as? ApiResult.Ok)?.value?.let { Summary(it.overview, it.backdropUrl) }
         }
+        is RailItem.Tagged -> Summary(item.summary, null)
     }
 }
 
@@ -60,5 +62,6 @@ fun heroReader(library: LibraryApi, browse: BrowseApi): suspend (RailItem) -> He
         }
         is RailItem.Found -> heroOf(item).copy(logoPath = (browse.logo(item.result.type, item.result.tmdbId) as? ApiResult.Ok)?.value?.logoUrl)
         is RailItem.PlexList -> heroOf(item).copy(backdropPath = library.playlistCollage(item.playlist.id).encodedPath)
+        is RailItem.Tagged -> heroOf(item)
     }.copy(logoPending = false)
 }

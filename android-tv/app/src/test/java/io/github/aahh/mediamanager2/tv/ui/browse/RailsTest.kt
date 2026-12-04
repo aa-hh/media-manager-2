@@ -114,8 +114,8 @@ class RailsTest {
     }
 
     // OK opens the right page: Sonarr titles are shows, Trakt cards open only when in the library and otherwise offer
-    // the add dialog for the right service. Mixing up the ids, or offering to add a title already in the library, turns
-    // this red.
+    // the add dialog for the right service. Mixing up the ids, offering to add a title already in the library, or a
+    // page's own card opening the wrong page, turns this red.
     @Test
     fun okOpensTheRightPage() {
         assertEquals(ShowRoute(7), openRoute(RailItem.Title(show, "")))
@@ -125,6 +125,8 @@ class RailsTest {
         assertNull(openRoute(RailItem.Found(found(1))))
         assertEquals(AddTarget("sonarr", 2, "T2"), addTarget(RailItem.Found(found(2, type = "tv"))))
         assertNull(addTarget(RailItem.Found(found(2, type = "tv", libraryId = 70))))
+        assertEquals(ShowRoute(7), openRoute(RailItem.Tagged("k", "sonarr", 7, "x", null)))
+        assertEquals(FilmRoute(3), openRoute(RailItem.Tagged("k", "radarr", 3, "x", null)))
     }
 
     // The top line and the card marks follow Plex's counts; marking a half-watched show as played, or counting episodes
@@ -193,7 +195,8 @@ class RailsTest {
     }
 
     // The top's facts line is year, length or seasons, and first genre, and the picture is always the 16:9 one. Reading
-    // backdropUrl, or formatting the length wrong, turns this red.
+    // backdropUrl, formatting the length wrong, or a page's own card losing its own words or taking the answer's
+    // overview, turns this red.
     @Test
     fun heroFactsAndPicture() {
         val filmCard = RailItem.Title(film.copy(year = 2014), "")
@@ -215,6 +218,10 @@ class RailsTest {
         assertEquals(Hero("T9", "2024 · Comedy", "Fun.", null, "/hero.jpg", logoPending = true), heroOf(trakt))
 
         assertEquals(Hero("x", "Plex list · 1 item", null, null, null), heroOf(RailItem.PlexList(Playlist("1", "x", itemCount = 1))))
+
+        val entry = RailItem.Tagged("k", "sonarr", 7, "x", null, facts = "f", summary = "s")
+        assertEquals(Hero("x", "f", "s", null, null, logoPending = true), heroOf(entry))
+        assertEquals(Hero("x", "f", "s", "/l.png", "/b.jpg"), heroOf(entry, HeroAnswer(heroBackdropUrl = "/b.jpg", logoUrl = "/l.png", logo = "ready")))
     }
 
     // The heroes read's answer gives the same top as the detail read, and only a `loading` answer leaves the logo box empty.
