@@ -10,6 +10,7 @@ import { createHealthRoutes, type Health } from './health.js';
 import type { createManualImport } from './manualImport.js';
 import { createHistoryRoutes, type History } from './history.js';
 import { type Blocklist, createBlocklistRoutes, createHistoryFailedRoute, recordBlocklistMark } from './blocklist.js';
+import type { DownloadOrder } from './downloadOrder.js';
 import { listOpenProblems, type SubjectType, subjectHistory } from './problems.js';
 import { listTorrents } from './torrents.js';
 import type { ArrServices, Result } from './services/arr.js';
@@ -24,6 +25,7 @@ export type ApiActions = {
   history?: History;
   blocklist?: Blocklist;
   trackers?: TrackerAccounts;
+  downloadOrder?: DownloadOrder;
 };
 
 const subjectTypes = new Set<SubjectType>(['movie', 'episode', 'torrent', 'tracker', 'dependency']);
@@ -87,6 +89,7 @@ export const createApiRoutes = (database: DatabaseSync, actions?: ApiActions) =>
     queue: listQueue(database),
     grabs: listDownloadGrabs(database),
     problems: listOpenProblems(database),
+    orders: actions?.downloadOrder?.list() ?? [],
   }));
   api.get('/progress', (context) => context.json(listProgress(database)));
   api.get('/problems', (context) => context.json(listOpenProblems(database)));
@@ -193,6 +196,61 @@ export const createApiRoutes = (database: DatabaseSync, actions?: ApiActions) =>
     if (result.kind === 'failed') return context.json({ error: 'import_failed', reason: result.reason }, 502);
     await actions.refresh(service);
     return context.body(null, 204);
+  });
+  const positiveId = (value: unknown) => {
+    const id = typeof value === 'string' && /^\d{1,9}$/.test(value) ? Number(value) : value;
+    return Number.isSafeInteger(id) && (id as number) > 0 ? id as number : undefined;
+  };
+  const isMode = (value: unknown): value is 'all' | 'order' => value === 'all' || value === 'order';
+
+  // The per-show choice the grab asks before a season pack; choice comes before :hash so "choice" is never read as a hash.
+  api.get('/download-order/choice', (context) => {
+    const seriesId = positiveId(context.req.query('seriesId'));
+    if (seriesId === undefined) return context.json({ error: 'invalid_request' }, 400);
+    if (actions?.downloadOrder === undefined) return context.json({ error: 'not_found' }, 404);
+    return context.json(actions.downloadOrder.choice(seriesId));
+  });
+
+  api.post('/download-order/choice', async (context) => {
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json({ error: 'invalid_request' }, 400);
+    }
+    if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.seriesId !== 'number' || positiveId(body.seriesId) === undefined
+      || !isMode(body.choice)) return context.json({ error: 'invalid_request' }, 400);
+    if (actions?.downloadOrder === undefined) return context.json({ error: 'not_found' }, 404);
+    actions.downloadOrder.setChoice(body.seriesId, body.choice);
+    return context.body(null, 204);
+  });
+
+  api.post('/download-order/:hash', async (context) => {
+    let body: unknown;
+    try {
+      body = await context.req.json();
+    } catch {
+      return context.json({ error: 'invalid_request' }, 400);
+    }
+    const keys = isRecord(body) ? Object.keys(body) : [];
+    const value = isRecord(body) && keys.length === 1 ? body[keys[0]] : undefined;
+    const mode = keys[0] === 'mode' && isMode(value) ? value : undefined;
+    const first = keys[0] === 'first' && typeof value === 'number' ? positiveId(value) : undefined;
+    if (mode === undefined && first === undefined) return context.json({ error: 'invalid_request' }, 400);
+    const hash = context.req.param('hash').toUpperCase();
+    if (actions?.downloadOrder === undefined || !downloadPattern.test(hash)) return context.json({ error: 'not_found' }, 404);
+    try {
+      if (mode !== undefined) {
+        const pack = await actions.downloadOrder.setMode(hash, mode);
+        return pack === undefined ? context.json({ error: 'not_found' }, 404) : context.json({ pack });
+      }
+      const result = await actions.downloadOrder.first(hash, first as number);
+      if (result.kind === 'not_found') return context.json({ error: 'not_found' }, 404);
+      if (result.kind === 'refused') return context.json({ error: 'refused', reason: result.reason }, 409);
+      return context.json({ pack: result.pack });
+    } catch {
+      return context.json({ error: 'rtorrent_unavailable' }, 502);
+    }
   });
   api.route('/', createConnectionRoutes(database, { ownerPlexId: process.env.PLEX_OWNER_ID }));
   api.route('/', createTrackerRoutes(database, process.env, actions?.trackers));

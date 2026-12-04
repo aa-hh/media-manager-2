@@ -1,5 +1,5 @@
 import { RotateCw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Callout } from '@/components/ui/callout';
@@ -163,6 +163,38 @@ export function Overview({ downloads, onUnauthenticated }: { downloads: Download
   const snapshot = downloads.kind === 'ready' ? downloads.snapshot : undefined;
   const rows = useMemo(() => (snapshot === undefined ? [] : buildRows(snapshot)), [snapshot]);
   const progress = useMemo(() => (snapshot === undefined ? noProgress : subjectProgress(snapshot, rows)), [snapshot, rows]);
+
+  // A season pack imports episode by episode, so the show is read again when this show's packs or their imported
+  // episodes change, and every 30 s while Plex's watch data lacks an imported one (without Plex watch data it plays at once).
+  const seriesId = load.kind === 'series' ? load.detail.id : null;
+  const seriesWatch = load.kind === 'series' ? load.detail.watch : null;
+  const packs = (snapshot?.orders ?? []).filter((pack) => pack.seriesId === seriesId);
+  const imported = packs.flatMap((pack) => pack.episodes.filter((episode) => episode.state === 'imported').map((episode) => episode.episodeId));
+  const packKey = `${packs.map((pack) => pack.hash).sort().join(',')}|${[...imported].sort((a, b) => a - b).join(',')}`;
+  // null watch data means Plex answered without this show, so it is waited for like a missing episode.
+  const waitingForPlex = imported.length > 0 && (seriesWatch === null
+    || (seriesWatch.kind === 'ok' && imported.some((id) => seriesWatch.episodes[String(id)] === undefined)));
+  const rereadSeries = () => {
+    if (seriesId === null) return;
+    getJson<SeriesDetail & { watch: SeriesWatch }>(`/api/library/series/${seriesId}`, onUnauthenticated)
+      .then((detail) => setLoad((current) => (current.kind === 'series' && current.detail.id === seriesId ? { ...current, detail } : current)))
+      .catch(() => undefined);
+  };
+  const seenPackKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (seriesId === null) {
+      seenPackKey.current = null;
+      return;
+    }
+    // The first key seen belongs to the read that just loaded the page.
+    if (seenPackKey.current !== null && seenPackKey.current !== packKey) rereadSeries();
+    seenPackKey.current = packKey;
+  }, [seriesId, packKey]);
+  useEffect(() => {
+    if (seriesId === null || !waitingForPlex) return undefined;
+    const timer = window.setInterval(rereadSeries, 30_000);
+    return () => window.clearInterval(timer);
+  }, [seriesId, waitingForPlex]);
 
   const onAdded = (libraryId: number) => replace(`/${route?.type === 'tv' ? 'series' : 'movie'}/${libraryId}`);
 

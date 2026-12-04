@@ -111,6 +111,8 @@ export const createGrabTracker = (options: {
   arr: ArrServices;
   events: EventHub;
   now?: () => number;
+  // Told of each import; true means the download is a season pack still downloading, so it is not marked imported yet.
+  onImport?: (hash: string, episodeIds: number[], at: number) => boolean;
 }) => {
   const { database, arr, events } = options;
   const now = options.now ?? Date.now;
@@ -263,7 +265,8 @@ export const createGrabTracker = (options: {
         const hash = normalizeHash(record.downloadId);
         const at = Date.parse(record.date ?? '');
         if (hash === null || Number.isNaN(at)) continue;
-        if (record.eventType === 'downloadFolderImported') markOutcome(hash, 'imported_at', at);
+        if (record.eventType === 'downloadFolderImported'
+          && options.onImport?.(hash, record.episodeId === null ? [] : [record.episodeId], at) !== true) markOutcome(hash, 'imported_at', at);
         if (record.eventType === 'downloadFailed') markOutcome(hash, 'failed_at', at);
       }
       storeQueue(service, items);
@@ -307,10 +310,13 @@ export const createGrabTracker = (options: {
         void reconcileService(service);
         return 'ok';
       }
-      case 'Download':
-        if (hash !== null) markOutcome(hash, 'imported_at', at);
+      case 'Download': {
+        const episodes = Array.isArray(payload.episodes) ? payload.episodes : [];
+        const episodeIds = ids(episodes.map((episode) => (isRecord(episode) ? episode.id : null)));
+        if (hash !== null && options.onImport?.(hash, episodeIds, at) !== true) markOutcome(hash, 'imported_at', at);
         void reconcileService(service);
         return 'ok';
+      }
       case 'DownloadFailure':
       case 'ImportFailure':
       case 'ManualInteractionRequired':
@@ -335,6 +341,8 @@ export const createGrabTracker = (options: {
     }),
     // Re-reads one service now, for example after the owner changed its queue.
     refresh: reconcileService,
+    // A season pack whose episodes all imported early gets no further import from Sonarr, so it is marked here.
+    markImported: (hash: string, at: number) => markOutcome(hash, 'imported_at', at),
     receiveWebhook,
     recordGrab,
     intervalMs: RECONCILE_INTERVAL_MS,

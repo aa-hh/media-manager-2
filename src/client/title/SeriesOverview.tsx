@@ -1,6 +1,7 @@
-import { use, useState, type KeyboardEvent } from 'react';
+import { use, useEffect, useState, type KeyboardEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { HeaderPlayLine } from '@/components/ui/header-title';
 import { OptionRow } from '@/components/ui/option-row';
 import { PanelInline } from '@/components/ui/panel-inline';
 import { Radio, RadioGroup } from '@/components/ui/radio';
@@ -11,6 +12,7 @@ import type { EpisodeDetail, SeriesDetail, SeriesWatch } from '../library/api';
 import type { SubjectProgress } from '../library/progress';
 import { plexWebUrl } from '../library/watch';
 import { MediaServerContext } from '../mediaServer';
+import { keepMonitored, notDownloadedPlay, packHeaderLine } from './downloadOrder';
 import { EpisodeRows, type MonitorChange } from './EpisodeRows';
 import { History } from './History';
 import { nextEpisode, playableEpisode, seriesPlayLine, titlePlayMode } from './playLine';
@@ -122,6 +124,14 @@ export function SeriesOverview({ detail: loaded, watch, protectedIds, downloads,
   const seriesId = detail.id;
   const now = Date.now();
 
+  // The page re-reads the show while a season pack imports; a new episodes list brings its seasons, counts and second versions.
+  const [seenEpisodes, setSeenEpisodes] = useState(loaded.episodes);
+  useEffect(() => {
+    if (loaded.episodes === seenEpisodes) return;
+    setSeenEpisodes(loaded.episodes);
+    setDetail((current) => ({ ...current, ...keepMonitored(current, loaded), statistics: loaded.statistics, secondVersions: loaded.secondVersions }));
+  }, [loaded, seenEpisodes]);
+
   // Optimistic: the bookmark flips at once and flips back with a reason if Sonarr refuses.
   const monitor = async (change: MonitorChange, problemKey: string) => {
     const previous = detail;
@@ -166,15 +176,20 @@ export function SeriesOverview({ detail: loaded, watch, protectedIds, downloads,
   const mode = titlePlayMode(mediaServer, inDesktopApp(), watch, detail.episodes.some((episode) => playableEpisode(episode, watch) !== undefined));
   const next = nextEpisode(detail.episodes, watch);
   const nextPlayable = next === undefined ? undefined : playableEpisode(next, watch);
-  const play = mode === 'none' || next === undefined || nextPlayable === undefined || watch === null || watch.kind !== 'ok' ? undefined : (
+  const packs = (downloads.kind === 'ready' ? downloads.snapshot.orders ?? [] : []).filter((pack) => pack.seriesId === seriesId);
+  const ready = mode === 'none' || next === undefined || nextPlayable === undefined || watch === null || watch.kind !== 'ok' ? undefined : (
     <TitlePlayLine
       mode={mode}
-      play={seriesPlayLine(next, nextPlayable)}
+      play={packHeaderLine(seriesPlayLine(next, nextPlayable), next, packs.find((pack) => pack.seasonNumber === next.seasonNumber), watch)}
       name={detail.title}
       plexUrl={plexWebUrl(watch.machineIdentifier, nextPlayable.ratingKey)}
       onPlay={startOnPage({ type: 'tv', detail }, watch, next, onUnauthenticated)}
     />
   );
+  const waiting = ready === undefined
+    ? notDownloadedPlay(detail.episodes, watch, packs, detail.episodes.some((episode) => playableEpisode(episode, watch) !== undefined))
+    : null;
+  const play = ready ?? (waiting === null ? undefined : <HeaderPlayLine disabledLabel={waiting.label} line1={waiting.line1} line2={waiting.line2} />);
   const badges = (
     <>
       <Badge variant="strong">In library · {statistics.episodeFileCount} of {plural(statistics.episodeCount, 'episode')}</Badge>
