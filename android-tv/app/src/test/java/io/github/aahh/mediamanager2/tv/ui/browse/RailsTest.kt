@@ -8,19 +8,25 @@ import io.github.aahh.mediamanager2.tv.api.EpisodeRef
 import io.github.aahh.mediamanager2.tv.api.HeroAnswer
 import io.github.aahh.mediamanager2.tv.api.LibraryTitle
 import io.github.aahh.mediamanager2.tv.api.LibraryTitles
+import io.github.aahh.mediamanager2.tv.api.LibraryServices
 import io.github.aahh.mediamanager2.tv.api.LibraryWatch
 import io.github.aahh.mediamanager2.tv.api.MovieDetail
+import io.github.aahh.mediamanager2.tv.api.MovieFlags
 import io.github.aahh.mediamanager2.tv.api.Playlist
 import io.github.aahh.mediamanager2.tv.api.Playlists
 import io.github.aahh.mediamanager2.tv.api.RecentlyAddedItem
 import io.github.aahh.mediamanager2.tv.api.SeriesDetail
+import io.github.aahh.mediamanager2.tv.api.ServiceOutcome
 import io.github.aahh.mediamanager2.tv.api.TitleWatch
 import io.github.aahh.mediamanager2.tv.api.TrendingRows
 import io.github.aahh.mediamanager2.tv.api.TvCounts
 import io.github.aahh.mediamanager2.tv.api.UpcomingMovies
+import io.github.aahh.mediamanager2.tv.downloads.ShowDownloading
+import io.github.aahh.mediamanager2.tv.downloads.TitleDownloads
 import io.github.aahh.mediamanager2.tv.ui.FilmRoute
 import io.github.aahh.mediamanager2.tv.ui.PlexListRoute
 import io.github.aahh.mediamanager2.tv.ui.ShowRoute
+import io.github.aahh.mediamanager2.tv.ui.components.focusAfterChange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -273,5 +279,117 @@ class RailsTest {
             listOf(rails[1].items[1], rails[1].items[2], rails[1].items[4], rails[1].items[5], rails[0].items[2], rails[2].items[1]),
             picturesNear(rails, focus),
         )
+    }
+
+    // Ported from tests/production.test.mjs ("library filters, watch marks and the card Play follow Plex watch status").
+    // A tab that ignores the page's type, a rule that drifts from the web's, or Continue watching following the library's
+    // order instead of Plex's turns this red.
+    @Test
+    fun libraryTabsFilterOneTypeAndKeepPlexsOrder() {
+        fun aShow(id: Int, files: Int, viewed: Int) =
+            show.copy(id = id, tv = TvCounts(files, 10, 10, 1), watch = TitleWatch("show", "S", leafCount = 10, viewedLeafCount = viewed), status = "continuing")
+        fun aFilm(id: Int, hasFile: Boolean = true, watch: TitleWatch? = null) =
+            film.copy(id = id, movie = MovieFlags(hasFile, true), watch = watch, status = "released")
+        val titles = LibraryTitles(
+            titles = listOf(
+                aShow(1, files = 10, viewed = 4),
+                aShow(2, files = 7, viewed = 10),
+                aShow(3, files = 10, viewed = 10),
+                aFilm(4, watch = TitleWatch("movie", "M", viewCount = 1)),
+                aFilm(5, watch = TitleWatch("movie", "M")),
+                aFilm(6, hasFile = false),
+            ),
+            watch = LibraryWatch(
+                kind = "ok",
+                continueWatching = listOf(ContinueWatchingItem("radarr", 5), ContinueWatchingItem("sonarr", 1), ContinueWatchingItem("sonarr", 99)),
+            ),
+        )
+        val downloads = TitleDownloads(films = mapOf(5 to 40), shows = mapOf(2 to ShowDownloading(1, 40)))
+        fun ids(type: String, tab: LibraryTab, from: LibraryTitles = titles, live: TitleDownloads = downloads) =
+            libraryCards(from, type, tab, live).map { it.item.title.id }
+
+        val expected = mapOf(
+            LibraryTab.All to (listOf(1, 2, 3) to listOf(4, 5, 6)),
+            LibraryTab.ContinueWatching to (listOf(1) to listOf(5)),
+            LibraryTab.Unwatched to (listOf(1) to listOf(5)),
+            LibraryTab.Missing to (listOf(2) to listOf(6)),
+            LibraryTab.Downloading to (listOf(2) to listOf(5)),
+        )
+        for ((tab, both) in expected) {
+            assertEquals("$tab on the TV page", both.first, ids("tv", tab))
+            assertEquals("$tab on the Films page", both.second, ids("movie", tab))
+        }
+        val deleted = titles.copy(titles = titles.titles.map { if (it.id == 6) it.copy(status = "deleted") else it })
+        assertEquals("a deleted film is not missing", emptyList<Int>(), ids("movie", LibraryTab.Missing, deleted))
+        val queued = downloads.copy(films = downloads.films + (6 to null))
+        assertEquals("a queued film is not missing", emptyList<Int>(), ids("movie", LibraryTab.Missing, live = queued))
+        assertEquals(listOf(5, 6), ids("movie", LibraryTab.Downloading, live = queued))
+    }
+
+    // Offering Continue watching or Unwatched without Plex's answer turns this red.
+    @Test
+    fun libraryTabsHideWithoutPlexsAnswer() {
+        assertEquals(
+            listOf(LibraryTab.All, LibraryTab.ContinueWatching, LibraryTab.Unwatched, LibraryTab.Missing, LibraryTab.Downloading),
+            libraryTabs("ok"),
+        )
+        for (kind in listOf("unavailable", "off")) assertEquals(listOf(LibraryTab.All, LibraryTab.Missing, LibraryTab.Downloading), libraryTabs(kind))
+    }
+
+    // Losing the watch bar outside Continue watching, letting the hold-OK list's Continue Watching entry leak onto other
+    // tabs, or a queued film losing its downloading tag turns this red.
+    @Test
+    fun libraryCardsCarryTheMarksTheirTabShows() {
+        val started = show.copy(id = 1)
+        val downloading = show.copy(id = 2)
+        val resumed = film.copy(id = 4, watch = TitleWatch("movie", "M", viewOffsetMs = 30, durationMs = 120))
+        val queued = film.copy(id = 8)
+        val titles = LibraryTitles(
+            titles = listOf(started, downloading, resumed, queued),
+            watch = LibraryWatch(
+                kind = "ok",
+                continueWatching = listOf(ContinueWatchingItem("sonarr", 1, viewOffsetMs = 600_000, durationMs = 2_400_000, episode = EpisodeRef(1, 5))),
+            ),
+        )
+        val downloads = TitleDownloads(films = mapOf(8 to null), shows = mapOf(2 to ShowDownloading(1, 40)))
+
+        val onContinue = libraryCards(titles, "tv", LibraryTab.ContinueWatching, downloads).single().item
+        assertTrue(onContinue.inContinueWatching)
+        assertEquals(EpisodeRef(1, 5), onContinue.episode)
+        assertEquals(0.25f, onContinue.progress)
+        val shows = libraryCards(titles, "tv", LibraryTab.All, downloads)
+        assertFalse(shows[0].item.inContinueWatching)
+        assertNull(shows[0].item.episode)
+        assertEquals(0.25f, shows[0].item.progress)
+        assertNull("a title in neither map has no tag", shows[0].downloadingPercent)
+        assertEquals(40, shows[1].downloadingPercent)
+        val films = libraryCards(titles, "movie", LibraryTab.All, downloads)
+        assertEquals(0.25f, films[0].item.progress)
+        assertEquals("a film not in rTorrent yet shows 0%", 0, films[1].downloadingPercent)
+    }
+
+    // Showing a failed Sonarr or Radarr read as "Nothing here yet" turns this red.
+    @Test
+    fun aServiceThatDidNotAnswerIsAProblemNotAnEmptyLibrary() {
+        val sonarrDown = LibraryTitles(
+            titles = listOf(film),
+            watch = LibraryWatch(kind = "ok"),
+            services = LibraryServices(sonarr = ServiceOutcome("unreachable"), radarr = ServiceOutcome("ok")),
+        )
+        assertEquals(LibraryNotice("Sonarr didn’t answer", "Check that Sonarr is running, then try again."), serviceProblem(sonarrDown, "tv"))
+        assertNull("a show came back after all", serviceProblem(sonarrDown.copy(titles = listOf(show, film)), "tv"))
+        assertNull(serviceProblem(sonarrDown.copy(services = LibraryServices(sonarr = ServiceOutcome("ok"))), "tv"))
+        assertNull("an older server sends no services", serviceProblem(sonarrDown.copy(services = null), "tv"))
+        assertNull("only Sonarr failed", serviceProblem(sonarrDown.copy(titles = emptyList()), "movie"))
+    }
+
+    // A card that left the list dropping focus, or focus jumping to the first card after a re-read, turns this red.
+    @Test
+    fun focusFollowsTheCardOrKeepsItsPlace() {
+        assertEquals("b", focusAfterChange("b", 1, listOf("x", "a", "y", "b")))
+        assertEquals("c", focusAfterChange("b", 1, listOf("a", "c", "d")))
+        assertEquals("c", focusAfterChange("e", 4, listOf("a", "c")))
+        assertNull(focusAfterChange("a", 0, emptyList()))
+        assertEquals("a", focusAfterChange(null, 0, listOf("a", "c")))
     }
 }

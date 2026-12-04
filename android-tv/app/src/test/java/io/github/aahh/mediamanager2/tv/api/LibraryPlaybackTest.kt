@@ -29,7 +29,7 @@ class LibraryPlaybackTest {
 
     private fun reply(body: String, code: Int = 200) = server.enqueue(MockResponse().setResponseCode(code).setBody(body))
 
-    // The Home rails read these fields from the titles reply (src/server/watchStatus.ts); renaming one turns this red.
+    // The Home rails and the Films and TV pages read these fields from the titles reply (src/server/watchStatus.ts); renaming one turns this red.
     @Test
     fun theTitlesReplyFeedsTheHomeRails() = runTest {
         reply("""{"titles":[{"type":"tv","service":"sonarr","id":7,"title":"Slow Horses","year":2022,"added":null,"monitored":true,
@@ -45,6 +45,8 @@ class LibraryPlaybackTest {
         assertEquals(TitleWatch("show", "55", leafCount = 6, viewedLeafCount = 2), titles.titles.single().watch)
         assertEquals(EpisodeRef(1, 2, "Hello"), titles.watch.continueWatching.single().episode)
         assertEquals(listOf(RecentlyAddedItem("sonarr", 7, 1_700_000_000_000)), titles.watch.recentlyAddedTv)
+        assertEquals("continuing", titles.titles.single().status)
+        assertEquals("not_configured", titles.services?.radarr?.kind)
     }
 
     // Plex off or down is a kind, not a failure, so Home still shows the library; failing to decode it turns this red.
