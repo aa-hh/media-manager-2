@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -215,22 +218,24 @@ private fun Group(header: String, rows: @Composable ColumnScope.() -> Unit) {
 }
 
 // T03d B2: the player's menu panel at the bottom right over an undimmed page, focus on the current choice. OK saves the
-// choice and closes it; Back closes it unchanged.
+// choice and closes it; Back closes it unchanged. A long list scrolls inside the window, five and a half rows showing.
 @Composable
 private fun ChoiceWindow(heading: String, choices: List<Choice>, onClose: () -> Unit) {
     val current = remember { FocusRequester() }
     CornerWindow(heading, end = 48.dp, width = 280.dp, onClose = onClose, focus = current) {
-        choices.forEach { choice ->
-            MenuRow(
-                choice.label,
-                onClick = {
-                    choice.pick()
-                    onClose()
-                },
-                modifier = if (choice.checked) Modifier.focusRequester(current) else Modifier,
-                checked = choice.checked,
-                detail = choice.detail,
-            )
+        Column(Modifier.heightIn(max = 230.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            choices.forEach { choice ->
+                MenuRow(
+                    choice.label,
+                    onClick = {
+                        choice.pick()
+                        onClose()
+                    },
+                    modifier = if (choice.checked) Modifier.focusRequester(current) else Modifier,
+                    checked = choice.checked,
+                    detail = choice.detail,
+                )
+            }
         }
     }
 }
