@@ -58,6 +58,8 @@ export const Mdblist: Story = { args: { name: 'mdblist' } };
 
 export const Trakt: Story = { args: { name: 'trakt' } };
 
+export const Fanart: Story = { args: { name: 'fanart' } };
+
 // Beside a written name the logo takes alt="", as every row and button in the app does.
 export const BesideName: Story = {
   args: { alt: '' },

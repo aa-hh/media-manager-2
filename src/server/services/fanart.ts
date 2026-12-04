@@ -1,9 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { classify, isRecord, notConfigured, type Result, unreachable } from './arr/result.js';
-import { readSetting, requestWithTimeout, type ServiceOptions } from './connection.js';
+import { type ConnectionStatus, readSetting, requestWithTimeout, type ServiceOptions } from './connection.js';
 
 const LABEL = 'fanart.tv';
 const BASE_URL = 'https://webservice.fanart.tv/v3';
+
+// Severance: a show fanart.tv is sure to know, so a lookup of it proves the key works.
+const CHECK_TVDB_ID = 371980;
 
 // Shows are looked up by TVDB id, movies by TMDB id.
 export const createFanart = (database: DatabaseSync, options: ServiceOptions = {}) => {
@@ -38,6 +41,20 @@ export const createFanart = (database: DatabaseSync, options: ServiceOptions = {
     return { kind: 'ok', value: entries };
   };
 
+  // The key goes only into the api-key header; no status or error carries it. fanart.tv answers 404 for a title with no art, which still proves the key.
+  const check = async (): Promise<ConnectionStatus> => {
+    const key = readSetting(database, 'credentials', 'fanart.apiKey');
+    if (key === undefined) return { kind: 'not_configured' };
+    let response: Response;
+    try {
+      response = await requestWithTimeout(fetchImpl, `${BASE_URL}/tv/${CHECK_TVDB_ID}`, { headers: { Accept: 'application/json', 'api-key': key } });
+    } catch {
+      return { kind: 'unreachable' };
+    }
+    if (response.status === 401 || response.status === 403) return { kind: 'rejected' };
+    return response.ok || response.status === 404 ? { kind: 'ok', version: 'key accepted' } : { kind: 'unreachable' };
+  };
+
   // The most-liked background, or null when fanart.tv has none.
   const background = async (type: 'movie' | 'tv', id: number): Promise<Result<string | null>> => {
     const result = await backgrounds(type, id);
@@ -57,7 +74,7 @@ export const createFanart = (database: DatabaseSync, options: ServiceOptions = {
     return { kind: 'ok', value: [...bySeason].map(([seasonNumber, url]) => ({ seasonNumber, url })) };
   };
 
-  return { background, seasonBackgrounds };
+  return { background, seasonBackgrounds, check };
 };
 
 export type Fanart = ReturnType<typeof createFanart>;

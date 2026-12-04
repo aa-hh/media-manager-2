@@ -120,7 +120,7 @@ export const folderWarnings = (
 type Part = 'trackers' | 'metadata' | 'backup';
 type Choices = Record<Part, { wanted: boolean; skipped: boolean }>;
 const CHOICES_KEY = 'setup.choices';
-const metadataKeys = [['credentials', 'tmdb.apiKey'], ['credentials', 'mdblist.apiKey'], ['credentials', 'trakt.clientId']] as const;
+const metadataKeys = [['credentials', 'tmdb.apiKey'], ['credentials', 'mdblist.apiKey'], ['credentials', 'trakt.clientId'], ['credentials', 'fanart.apiKey']] as const;
 
 const readBody = async (context: Context): Promise<unknown> => {
   try {

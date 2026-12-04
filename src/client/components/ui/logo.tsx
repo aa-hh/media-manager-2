@@ -2,6 +2,7 @@
 import type { ComponentProps } from 'react';
 import beyondHd from '@/assets/logos/beyondhd-logo.png';
 import blutopia from '@/assets/logos/blutopia-logo.svg';
+import fanart from '@/assets/logos/fanart-logo.png';
 import jellyfinWordmarkDark from '@/assets/logos/jellyfin-banner-dark.svg';
 import jellyfinWordmarkLight from '@/assets/logos/jellyfin-banner-light.svg';
 import jellyfinBlack from '@/assets/logos/jellyfin-icon-black.svg';
@@ -23,7 +24,7 @@ import tmdb from '@/assets/logos/tmdb-logo.svg';
 import trakt from '@/assets/logos/trakt-logo.svg';
 import { cn } from '@/lib/utils';
 
-type LogoName = 'sonarr' | 'radarr' | 'rtorrent' | 'plex' | 'plex-gold' | 'plex-wordmark' | 'plex-app-icon' | 'jellyfin' | 'jellyfin-black' | 'jellyfin-white' | 'jellyfin-solid-black' | 'jellyfin-solid-white' | 'jellyfin-solid-monochrome' | 'jellyfin-wordmark-light' | 'jellyfin-wordmark-dark' | 'blutopia' | 'privatehd' | 'beyond-hd' | 'tmdb' | 'mdblist' | 'trakt';
+type LogoName = 'sonarr' | 'radarr' | 'rtorrent' | 'plex' | 'plex-gold' | 'plex-wordmark' | 'plex-app-icon' | 'jellyfin' | 'jellyfin-black' | 'jellyfin-white' | 'jellyfin-solid-black' | 'jellyfin-solid-white' | 'jellyfin-solid-monochrome' | 'jellyfin-wordmark-light' | 'jellyfin-wordmark-dark' | 'blutopia' | 'privatehd' | 'beyond-hd' | 'tmdb' | 'mdblist' | 'trakt' | 'fanart';
 
 const logos: Record<LogoName, { src: string; alt: string }> = {
   sonarr: { src: sonarr, alt: 'Sonarr' },
@@ -47,6 +48,7 @@ const logos: Record<LogoName, { src: string; alt: string }> = {
   tmdb: { src: tmdb, alt: 'TMDB' },
   mdblist: { src: mdblist, alt: 'MDBList' },
   trakt: { src: trakt, alt: 'Trakt' },
+  fanart: { src: fanart, alt: 'fanart.tv' },
 };
 
 /** The service's or tracker's own logo, 20 px by default. Pass alt="" when its name sits beside it. Plex gold goes only on dark grounds (the black button, the dark first-run pick, the setup strip's connected pill); Jellyfin black only on the Jellyfin button. */
