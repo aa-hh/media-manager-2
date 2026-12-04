@@ -30,6 +30,7 @@ import { createRelinkFix } from './relink.js';
 import { createReleases } from './releases.js';
 import { createReplaces } from './replace.js';
 import { createSearch } from './search.js';
+import { rebuildSearchIndexIfNeeded } from './searchIndex.js';
 import { createDiscover } from './discover/index.js';
 import { createTitleStore } from './titleStore.js';
 import { createTmdbTitles } from './tmdbTitles.js';
@@ -143,6 +144,7 @@ if (database !== undefined) {
   const trackers = createTrackerWatch({ database, rtorrent, problems, events });
   runner.register('tracker-watch', 30_000, trackers.check);
   const imageDirectory = join(dirname(process.env.DB_PATH ?? defaultDatabasePath), 'images');
+  rebuildSearchIndexIfNeeded(database);
   const titles = createTitleCache({ database, arr, events, imageDirectory });
   runner.register('title-refresh', titles.intervalMs, titles.reconcile);
   const tmdbImages = createTmdbImages({ database, imageDirectory });

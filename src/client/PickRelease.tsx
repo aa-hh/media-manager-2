@@ -1,5 +1,5 @@
 import { Download, RefreshCw, SearchX } from 'lucide-react';
-import { use, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { use, useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Callout } from './components/ui/callout';
@@ -20,6 +20,7 @@ import { useToastManager } from './components/ui/toast';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import type { SubjectProgress } from './library/progress';
 import { MediaServerContext } from './mediaServer';
+import { hold, release, useHeld } from './sends';
 import { fitKindOf, formatSize, formatsOf, historyOf, qualityParts, releaseStateOf, scoresExist, seasonName, splitReleaseName, visibleReleases } from './releaseView';
 import { cn } from '@/lib/utils';
 
@@ -164,10 +165,10 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
   // Which episode the release is grabbed as; it starts at the searched one each time the dialog opens.
   const [countsAs, setCountsAs] = useState<{ open: boolean; episodeId: number | undefined }>({ open: false, episodeId: undefined });
   const [qualityFilter, setQualityFilter] = useState<string>(ALL);
-  const [grabbing, setGrabbing] = useState(false);
-  // State lags a render behind, so two fast sends could both read grabbing as false; the ref is set before the first await.
-  const inFlight = useRef(false);
-  const [grabbed, setGrabbed] = useState<Set<string>>(() => new Set());
+  const held = useHeld();
+  const sendingKey = (guid: string) => `grab:${target.service}:${guid}`;
+  const grabbedKey = (guid: string) => `grabbed:${target.service}:${guid}`;
+  const grabbing = picked !== undefined && held.has(sendingKey(picked));
   const [outcome, setOutcome] = useState<GrabOutcome | undefined>(undefined);
   // Goes up when a search answers in place of the placeholders, so the rows fade in once.
   const [arrival, setArrival] = useState(0);
@@ -239,9 +240,7 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
 
   // episodeIds only when Counts as names another episode; never a quality.
   const sendGrab = async (guid: string, intent: 'grab' | 'replace', episodeIds?: number[]) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setGrabbing(true);
+    if (!hold(sendingKey(guid))) return;
     setOutcome(undefined);
     try {
       const response = await postJson('/api/grabs', {
@@ -256,7 +255,7 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
       }
       const body = await readBody(response);
       if (response.status === 201) {
-        setGrabbed((current) => new Set(current).add(guid));
+        hold(grabbedKey(guid));
         // A grab kept as sent in doubt (the service never answered) carries that doubt in failure; it beats the replace note.
         const grab = body.grab as { failure?: unknown } | undefined;
         const doubt = typeof grab?.failure === 'string' ? grab.failure : undefined;
@@ -277,16 +276,13 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
     } catch {
       setOutcome({ guid, outOfDate: false, message: "The grab didn't reach media-manager-2's server." });
     } finally {
-      inFlight.current = false;
-      setGrabbing(false);
+      release(sendingKey(guid));
     }
   };
 
   // A second version goes from media-manager-2 to rTorrent directly; Sonarr and Radarr never see it.
   const sendSecondVersion = async (guid: string) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setGrabbing(true);
+    if (!hold(sendingKey(guid))) return;
     setOutcome(undefined);
     try {
       const response = await postJson('/api/second-versions', { target: targetBody(target), guid });
@@ -298,7 +294,7 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
       // 202: rTorrent may have the torrent even though the send failed; the next check settles it and it is never sent twice.
       if (response.status === 201 || response.status === 202) {
         setPanel(undefined);
-        setGrabbed((current) => new Set(current).add(guid));
+        hold(grabbedKey(guid));
         toasts.add({
           title: 'Sent to rTorrent as a second version.',
           description: response.status === 202 && typeof body.reason === 'string'
@@ -317,15 +313,14 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
     } catch {
       setOutcome({ guid, outOfDate: false, message: "The grab didn't reach media-manager-2's server." });
     } finally {
-      inFlight.current = false;
-      setGrabbing(false);
+      release(sendingKey(guid));
     }
   };
 
   // Reached while a grab is in flight or done, and the server records and sends every grab it gets. A tracker cooldown
   // refuses every grab from it, so its rows have no Grab at all.
   const onGrab = (guid: string) => {
-    if (grabbing || inFlight.current || grabbed.has(guid)) return;
+    if (grabbing || held.has(sendingKey(guid)) || held.has(grabbedKey(guid))) return;
     if (releases.find((release) => release.guid === guid)?.hitAndRun?.cooldown === true) return;
     setPicked(guid);
     if (grabTargetHasFile({})) {
@@ -340,7 +335,7 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
   // Counts as can name an episode with no file, and then there is nothing to replace or keep a second version beside.
   const replacing = grabTargetHasFile({ episodeIds: chosenIds });
   const confirm = () => {
-    if (picked === undefined || grabbing || inFlight.current) return;
+    if (picked === undefined || grabbing) return;
     // The second-version route takes no overrides, so an overridden release can only replace.
     if (replacing && choice === 'second' && !overridden) {
       void sendSecondVersion(picked);
@@ -526,13 +521,13 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
               proper={proper === undefined ? undefined : proper.toLowerCase() === 'proper' ? 'Proper' : 'Repack'}
               size={formatSize(release.size)}
               action={cooling ? <ChipReleaseState state="cooldown" />
-                : grabbed.has(release.guid) ? <ChipReleaseState {...releaseStateOf(live)} />
+                : held.has(grabbedKey(release.guid)) ? <ChipReleaseState {...releaseStateOf(live)} />
                   : (
                     <Button
                       size="row"
                       variant={release.approved ? 'default' : 'outline'}
                       icon={<Download />}
-                      loading={grabbing && picked === release.guid}
+                      loading={held.has(sendingKey(release.guid))}
                       onClick={() => onGrab(release.guid)}
                     >
                       Grab

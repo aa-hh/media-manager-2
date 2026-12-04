@@ -19,6 +19,7 @@ import { postAction } from '../downloads/useDownloads';
 import type { OwnedEpisode, ReleaseTarget } from '../PickRelease';
 import { lazyScreen } from '../lazyScreen';
 import { useScreenReady } from '../navigation';
+import { holding } from '../sends';
 import type { FlaggedAction, FlaggedItem, FlaggedState, Wanted } from './useFlagged';
 
 const PickRelease = lazyScreen(() => import('../PickRelease').then((module) => module.PickRelease));
@@ -340,7 +341,7 @@ export function FlaggedScreen({ state, reload, headingRef, onUnauthenticated, on
 
   useEffect(() => {
     if (open === null) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(null); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !holding('import:')) setOpen(null); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);

@@ -27,5 +27,5 @@ Routes, jobs and SQLite storage behind `services/`. Never move or delete a file 
 - `secondVersions.ts`, `versionImport.ts`, `secondVersionRows.ts`, `secondVersionDelete.ts` → second versions.
 - `titleDelete.ts`, `advice.ts`, `trackerRules.ts`, `health.ts` → deletion, removal advice, health.
 - `problems.ts`, `flagged.ts`, `blocklist.ts`, `history.ts`, `api.ts` → problems, blocklist, History, queue actions.
-- `library.ts`, `owned.ts`, `add.ts`, `search.ts`, `labels.ts`, `titles.ts`, `titleStore.ts`, `tmdbTitles.ts`, `backdrops.ts`, `clearCache.ts`, `watchStatus.ts`, `discover/` → library.
-- `log.ts` → timings.
+- `library.ts`, `owned.ts`, `add.ts`, `search.ts`, `searchIndex.ts`, `searchRanking.ts`, `labels.ts`, `titles.ts`, `titleStore.ts`, `tmdbTitles.ts`, `backdrops.ts`, `clearCache.ts`, `watchStatus.ts`, `discover/` → library.
+- `log.ts` → timing records.

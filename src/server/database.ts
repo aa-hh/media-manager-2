@@ -440,6 +440,46 @@ export const applicationMigrations = [
     subject TEXT PRIMARY KEY,
     seen_at INTEGER NOT NULL
   ) STRICT;`,
+  // The library search index: one search_titles row per owned title and one search_names row per cleaned name it is found by,
+  // mirrored into two full-text tables by triggers. search_names rows are only ever deleted and inserted, never updated,
+  // because an update leaves the full-text tables wrong without any error.
+  `CREATE TABLE search_titles (
+    key TEXT PRIMARY KEY,
+    type TEXT NOT NULL CHECK (type IN ('movie', 'tv')),
+    service TEXT NOT NULL CHECK (service IN ('sonarr', 'radarr')),
+    library_id INTEGER NOT NULL,
+    tmdb_id INTEGER, tvdb_id INTEGER, imdb_id TEXT,
+    path TEXT, file_path TEXT,
+    title TEXT NOT NULL, sort_title TEXT NOT NULL, year INTEGER,
+    votes INTEGER,
+    released_at INTEGER,
+    next_release_at INTEGER,
+    added_at INTEGER,
+    last_watched_at INTEGER,
+    last_downloaded_at INTEGER,
+    updated_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX search_titles_library ON search_titles (service, library_id);
+  CREATE INDEX search_titles_tmdb ON search_titles (type, tmdb_id);
+  CREATE INDEX search_titles_imdb ON search_titles (imdb_id);
+  CREATE TABLE search_names (
+    id INTEGER PRIMARY KEY,
+    title_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    weight REAL NOT NULL
+  ) STRICT;
+  CREATE INDEX search_names_title ON search_names (title_key);
+  CREATE VIRTUAL TABLE search_words USING fts5(name, content='search_names', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2', prefix='1 2 3 4');
+  CREATE VIRTUAL TABLE search_trigrams USING fts5(name, content='search_names', content_rowid='id', tokenize='trigram');
+  CREATE TRIGGER search_names_ai AFTER INSERT ON search_names BEGIN
+    INSERT INTO search_words (rowid, name) VALUES (new.id, new.name);
+    INSERT INTO search_trigrams (rowid, name) VALUES (new.id, new.name);
+  END;
+  CREATE TRIGGER search_names_ad AFTER DELETE ON search_names BEGIN
+    INSERT INTO search_words (search_words, rowid, name) VALUES ('delete', old.id, old.name);
+    INSERT INTO search_trigrams (search_trigrams, rowid, name) VALUES ('delete', old.id, old.name);
+  END;`,
   // The saved copy of each watchlist, one row per title in the order its source lists them.
   `CREATE TABLE watchlist_items (source TEXT NOT NULL CHECK (source IN ('trakt', 'letterboxd')), position INTEGER NOT NULL, type TEXT NOT NULL CHECK (type IN ('movie', 'tv')), tmdb_id INTEGER, imdb_id TEXT, tvdb_id INTEGER, title TEXT, year INTEGER, listed_at INTEGER, PRIMARY KEY (source, position)) STRICT;`,
 ] as const;
