@@ -25,7 +25,8 @@ sealed interface InstallResult {
 
 /**
  * Downloads a release's APK to the cache and hands it to a PackageInstaller session. Android's signature check is the
- * integrity check: an APK not signed with the release key will not install over this app.
+ * integrity check: an APK not signed with the release key will not install over this app. The .dm profile beside it
+ * is not signed: it only has to open as a zip holding primary.prof, and it tells Android what to compile, not what runs.
  */
 class UpdateInstaller(private val context: Context, private val client: OkHttpClient) {
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()

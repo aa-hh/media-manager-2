@@ -21,7 +21,7 @@ data class GitHubAsset(
 
 data class AvailableUpdate(val versionCode: Int, val tag: String, val downloadUrl: String, val profileUrl: String? = null)
 
-// The release workflow (T07) tags each build android-tv-v<versionCode> and attaches this asset.
+// The release workflow (T07) tags each build android-tv-v<versionCode> and attaches the APK and, beside it, the profile.
 const val UPDATE_ASSET_NAME = "media-manager-2-tv.apk"
 const val UPDATE_PROFILE_ASSET_NAME = "media-manager-2-tv.dm"
 private val RELEASE_TAG = Regex("^android-tv-v(\\d{1,9})$")
