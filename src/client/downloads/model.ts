@@ -63,7 +63,36 @@ export type Problem = {
   steps: { at: number; kind: string; text: string }[];
 };
 
-export type Snapshot = { torrents: Torrent[]; queue: QueueItem[]; grabs: Grab[]; problems: Problem[] };
+// A season pack's download order: All at once, or In order with the next unfinished episodes on high in rTorrent.
+export type PackEpisode = {
+  episodeId: number;
+  episodeNumber: number;
+  owned: boolean;
+  state: 'unavailable' | 'even' | 'first' | 'next' | 'later' | 'downloaded' | 'adding' | 'imported';
+  // Set only for even, first, next and later.
+  percent: number | null;
+};
+
+export type Pack = {
+  hash: string;
+  seriesId: number;
+  seasonNumber: number;
+  mode: 'all' | 'order';
+  // second: the pack was kept as second versions.
+  version: 'tracked' | 'second';
+  automatic: boolean;
+  // The episode number the order starts at.
+  startEpisode: number;
+  // Episode numbers on high, in order.
+  first: number[];
+  // The order differs from the default built from startEpisode.
+  clicked: boolean;
+  // Every episode of the season, by episode number.
+  episodes: PackEpisode[];
+};
+
+// orders is missing from a server without download orders; read it as none.
+export type Snapshot = { torrents: Torrent[]; queue: QueueItem[]; grabs: Grab[]; problems: Problem[]; orders?: Pack[] };
 
 export type Tone = 'normal' | 'risk';
 
@@ -368,6 +397,12 @@ export const applyEvent = (snapshot: Snapshot, type: string, data: unknown): Sna
     const problem = data as Problem;
     const others = snapshot.problems.filter((existing) => existing.id !== problem.id);
     return { ...snapshot, problems: problem.state === 'resolved' ? others : [...others, problem] };
+  }
+  if (type === 'download-order') {
+    // A null pack has left the list.
+    const { hash, pack } = data as { hash: string; pack: Pack | null };
+    const others = (snapshot.orders ?? []).filter((existing) => existing.hash !== hash);
+    return { ...snapshot, orders: pack === null ? others : [...others, pack] };
   }
   return snapshot;
 };

@@ -99,6 +99,14 @@ export const createCommands = <S extends Service>({ service, label, send }: { se
     return done(await command(operation, { name: 'ManualImport', files, importMode: 'copy' }));
   };
 
+  // One finished file of a download still in progress, never a folder: with the hash, Sonarr skips it when the whole
+  // download imports, and copy (a hardlink once checkHardlinks passed) keeps the torrent seeding.
+  const importFile = async (path: string, hash: string): Promise<Result<void>> => {
+    const hardlinks = await checkHardlinks();
+    if (hardlinks.kind !== 'ok') return hardlinks;
+    return done(await command('the early import', { name: 'DownloadedEpisodesScan', path, downloadClientId: hash, importMode: 'copy' }));
+  };
+
   // Sonarr and Radarr move deleted files here instead of deleting them, so the space is freed only once it is emptied.
   const recycleBin = async (): Promise<Result<string | null>> => {
     const operation = 'the media management settings read';
@@ -127,5 +135,6 @@ export const createCommands = <S extends Service>({ service, label, send }: { se
     refreshTitle,
     refreshMonitoredDownloads,
     forceImport: forceImport as ForceImport,
+    importFile,
   };
 };

@@ -20,6 +20,7 @@ const usage = [
   '       node dist/server/cli.js settings list',
   '       node dist/server/cli.js connections check',
   '       node dist/server/cli.js backdrop source [tmdb | trakt | fanart]   (shows the source, or switches it)',
+  '       node dist/server/cli.js early-import [on | off]   (shows the switch, or sets it)',
   '       node dist/server/cli.js cache clear   (saved title details, backdrops, Discover rows and copied images)',
   '       node dist/server/cli.js backup now   (a key made in the app, or BACKUP_KEY)',
   '       node dist/server/cli.js backup off | on',
@@ -121,6 +122,7 @@ const command = group === 'settings' && action === 'set' && args.length === 4 ? 
     : group === 'settings' && action === 'list' && args.length === 2 ? 'list'
       : group === 'connections' && action === 'check' && args.length === 2 ? 'check'
         : group === 'backdrop' && action === 'source' && args.length <= 3 ? 'backdrop'
+          : group === 'early-import' && args.length <= 2 ? 'early-import'
           : group === 'cache' && action === 'clear' && args.length === 2 ? 'cache-clear'
         : group === 'backup' && action === 'now' && args.length === 2 ? 'backup-now'
           : group === 'backup' && action === 'list' && args.length === 2 ? 'backup-list'
@@ -156,6 +158,12 @@ if (command === undefined) {
           setPreference(database, BACKDROP_SOURCE_KEY, category);
         }
         console.log(`backdrop source: ${getPreference(database, BACKDROP_SOURCE_KEY) ?? 'tmdb'}`);
+      } else if (command === 'early-import') {
+        if (action !== undefined) {
+          if (action !== 'on' && action !== 'off') throw new Error('early-import takes on or off.');
+          setPreference(database, 'earlyImport', action);
+        }
+        console.log(`early import: ${getPreference(database, 'earlyImport') === 'on' ? 'on' : 'off'}`);
       } else if (command === 'list') {
         for (const row of listSettingKeys(database)) console.log(`${row.category} ${row.key}`);
       } else if (command === 'backup-switch') {

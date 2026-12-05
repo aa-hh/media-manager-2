@@ -1,6 +1,8 @@
 // Figma: HeaderTitle — https://www.figma.com/design/xXlrfBjHLkPumAfRzEFXtO/media-manager-2----design-library?node-id=12-4118
 // Figma: HeaderPlayLine — https://www.figma.com/design/xXlrfBjHLkPumAfRzEFXtO/media-manager-2----design-library?node-id=118-162
+import { Play } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { ToggleBookmark, type BookmarkState } from '@/components/ui/toggle-bookmark';
 import { cn } from '@/lib/utils';
 
@@ -160,11 +162,14 @@ function HeaderTitle({
   );
 }
 
-/** The header's Play line: a large default Play or Resume Button, then what it plays and how much is left. */
-function HeaderPlayLine({ action, line1, line2 }: { action: ReactNode; line1: ReactNode; line2?: ReactNode }) {
+/**
+ * The header's Play line: a large default Play or Resume Button, then what it plays and how much is left.
+ * disabledLabel: a show whose next season is not downloaded yet: a disabled Play ("Play S2 E1") in place of the action.
+ */
+function HeaderPlayLine({ action, line1, line2, disabledLabel }: { action?: ReactNode; line1: ReactNode; line2?: ReactNode; disabledLabel?: string }) {
   return (
     <div className="flex items-center gap-4 pt-2">
-      {action}
+      {disabledLabel === undefined ? action : <Button size="large" icon={<Play aria-hidden="true" />} disabled>{disabledLabel}</Button>}
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="font-ui text-sm font-semibold text-foreground">{line1}</span>
         {line2 !== undefined && <span className="font-data text-sm text-muted-foreground">{line2}</span>}

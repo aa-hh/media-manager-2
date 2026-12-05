@@ -482,6 +482,32 @@ export const applicationMigrations = [
   END;`,
   // The saved copy of each watchlist, one row per title in the order its source lists them.
   `CREATE TABLE watchlist_items (source TEXT NOT NULL CHECK (source IN ('trakt', 'letterboxd')), position INTEGER NOT NULL, type TEXT NOT NULL CHECK (type IN ('movie', 'tv')), tmdb_id INTEGER, imdb_id TEXT, tvdb_id INTEGER, title TEXT, year INTEGER, listed_at INTEGER, PRIMARY KEY (source, position)) STRICT;`,
+  // A season pack's download order: queue lists episode numbers in download order, season_episodes every episode of the
+  // season as { episodeId, episodeNumber }. A file holding two episodes has one files row per episode.
+  `CREATE TABLE download_orders (
+    hash TEXT PRIMARY KEY,
+    series_id INTEGER NOT NULL,
+    season_number INTEGER NOT NULL,
+    version TEXT NOT NULL CHECK (version IN ('tracked', 'second')),
+    mode TEXT NOT NULL CHECK (mode IN ('all', 'order')),
+    automatic INTEGER NOT NULL CHECK (automatic IN (0, 1)),
+    start_episode INTEGER NOT NULL,
+    queue TEXT NOT NULL,
+    season_episodes TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE download_order_files (
+    hash TEXT NOT NULL,
+    file_index INTEGER NOT NULL,
+    episode_id INTEGER NOT NULL,
+    episode_number INTEGER NOT NULL,
+    owned INTEGER NOT NULL CHECK (owned IN (0, 1)),
+    completed_chunks INTEGER NOT NULL,
+    size_chunks INTEGER NOT NULL,
+    import_sent_at INTEGER,
+    imported_at INTEGER,
+    PRIMARY KEY (hash, file_index, episode_id)
+  ) STRICT;`,
 ] as const;
 
 class DatabaseError extends Error {}

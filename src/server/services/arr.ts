@@ -62,6 +62,7 @@ export type Arr<S extends Service> = {
   refreshTitle: (id: number) => Promise<Result<void>>;
   refreshMonitoredDownloads: () => Promise<Result<void>>;
   forceImport: ForceImport;
+  importFile: (path: string, hash: string) => Promise<Result<void>>;
   recycleBin: () => Promise<Result<string | null>>;
   importLists: () => Promise<Result<boolean>>;
 } & (S extends 'sonarr' ? SonarrTitles : RadarrTitles);

@@ -43,6 +43,8 @@ import { createSecondVersions } from './secondVersions.js';
 import { createSetupRoutes } from './setup.js';
 import { createVersionImport } from './versionImport.js';
 import { createGrabTracker } from './torrentGrabs.js';
+import { createDownloadOrder } from './downloadOrder.js';
+import { createEarlyImport } from './earlyImport.js';
 import { createArr } from './services/arr.js';
 import { readSetting } from './services/connection.js';
 import { createMdblist } from './services/mdblist.js';
@@ -118,7 +120,9 @@ if (database !== undefined) {
     plexPlayback,
     enabled: () => mediaServer().name === 'plex' && readSetting(openedDatabase, 'credentials', 'plex.token') !== undefined,
   });
-  const versionImport = createVersionImport({ database, rtorrent, arr, mediaServer, problems });
+  const versionImport = createVersionImport({
+    database, rtorrent, arr, mediaServer, problems, finishedEpisodes: (hash) => earlyImport.finishedEpisodes(hash),
+  });
   // Second versions still sending (left by a restart, or unconfirmed by rTorrent) are settled by the poll that follows them,
   // and finished ones are imported after it.
   runner.register('rtorrent-poll', poller.intervalMs, async () => {
@@ -137,9 +141,15 @@ if (database !== undefined) {
     },
   });
   runner.register('backup', 5 * 60_000, async () => { await backup.runIfDue(); });
-  const torrentGrabs = createGrabTracker({ database, arr, events });
+  const torrentGrabs = createGrabTracker({
+    database, arr, events, onImport: (hash, episodeIds, at) => earlyImport.episodesImported(hash, episodeIds, at),
+  });
   runner.register('arr-reconcile', torrentGrabs.intervalMs, torrentGrabs.reconcile);
   torrentGrabs.readOnNewTorrents();
+  const downloadOrder = createDownloadOrder({ database, rtorrent, arr, events, now: Date.now });
+  runner.register('download-order', 30_000, downloadOrder.check);
+  const earlyImport = createEarlyImport({ database, rtorrent, arr, downloadOrder, markImported: torrentGrabs.markImported, now: Date.now });
+  runner.register('early-import', 30_000, earlyImport.check);
   runner.register('dependency-problems', 30_000, problems.syncDependencies);
   const trackers = createTrackerWatch({ database, rtorrent, problems, events });
   runner.register('tracker-watch', 30_000, trackers.check);
@@ -260,6 +270,7 @@ if (database !== undefined) {
       flagged: createFlagged({ database, arr, labels, isManualDownload: protection.isProtected }),
       history: createHistory({ database, arr, labels }),
       blocklist,
+      downloadOrder,
     }),
     images: createImageRoutes(titles, tmdbImages, plex.playlistCollage, plex.titleLogo),
     cache: createCacheRoutes(database, imageDirectory, titles.reconcile),

@@ -86,7 +86,7 @@ export const episodeCodes = (fileName: string) => {
 };
 
 const pad = (value: number) => String(value).padStart(2, '0');
-const isVideo = (path: string) => VIDEO_EXTENSIONS.has(extname(path).toLowerCase()) && !basename(path).toLowerCase().includes('sample');
+export const isVideo = (path: string) => VIDEO_EXTENSIONS.has(extname(path).toLowerCase()) && !basename(path).toLowerCase().includes('sample');
 
 // A finished second-version torrent becomes hardlinks in the versions folder, so it keeps seeding and uses no more disk.
 export const createVersionImport = (options: {
@@ -96,6 +96,8 @@ export const createVersionImport = (options: {
   mediaServer: () => MediaServer;
   problems: Problems;
   now?: () => number;
+  // The episodes of a Keep pack still downloading whose files are finished, which import before the torrent completes.
+  finishedEpisodes?: (hash: string) => Promise<Set<number>>;
 }) => {
   const { database, rtorrent, arr, mediaServer, problems } = options;
   const now = options.now ?? Date.now;
@@ -410,6 +412,7 @@ export const createVersionImport = (options: {
   const run = async () => {
     const torrents = listTorrents(database);
     const complete = new Set(torrents.filter((torrent) => torrent.goneAt === null && torrent.complete).map((torrent) => torrent.hash));
+    const downloading = new Set(torrents.filter((torrent) => torrent.goneAt === null && !torrent.complete).map((torrent) => torrent.hash));
     // Nothing else moves a row on once its torrent leaves rTorrent, and a delete refuses a row still downloading or importing.
     const gone = new Set(torrents.filter((torrent) => torrent.goneAt !== null).map((torrent) => torrent.hash));
     for (const row of readRows("'downloading', 'importing'")) {
@@ -418,8 +421,22 @@ export const createVersionImport = (options: {
     const at = now();
     // TV and movies each wait for their versions folder to be set before importing, and say so once something is waiting.
     for (const service of ['radarr', 'sonarr'] as const) {
-      const finished = database.prepare("SELECT id, hash, state FROM second_versions WHERE state IN ('downloading', 'importing') AND service = ?").all(service)
-        .filter((row) => row.state === 'importing' || complete.has(String(row.hash)));
+      const candidates = database.prepare("SELECT id, hash, state, episode_id FROM second_versions WHERE state IN ('downloading', 'importing') AND service = ?").all(service);
+      // Asked once per hash; an error reads as nothing finished, so those rows wait for the torrent to complete.
+      const early = new Map<string, Set<number>>();
+      if (service === 'sonarr' && options.finishedEpisodes !== undefined) {
+        for (const row of candidates) {
+          const hash = String(row.hash);
+          if (row.state !== 'downloading' || !downloading.has(hash) || early.has(hash)) continue;
+          try {
+            early.set(hash, await options.finishedEpisodes(hash));
+          } catch {
+            early.set(hash, new Set());
+          }
+        }
+      }
+      const finished = candidates.filter((row) => row.state === 'importing' || complete.has(String(row.hash))
+        || (row.state === 'downloading' && early.get(String(row.hash))?.has(Number(row.episode_id)) === true));
       if (versionsFolder(service) === undefined) {
         if (finished.length > 0) {
           problems.open({

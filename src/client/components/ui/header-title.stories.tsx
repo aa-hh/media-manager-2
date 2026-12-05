@@ -109,6 +109,15 @@ export const PlayLineResume: Story = {
   },
 };
 
+// Download order state 1 (dFQMjELOx6ObLS0qOG3NCF 116:70148): nothing can play and the next season has no files, so Play is disabled.
+export const PlayLineNotDownloaded: Story = {
+  decorators: [(Story) => <main className="isolate"><Story /></main>],
+  args: {
+    actionsRight: true,
+    play: <HeaderPlayLine disabledLabel="Play S2 E1" line1="Season 2 isn't downloaded yet" line2="Pick a season pack below to start" />,
+  },
+};
+
 // p6VuR: a movie with two versions and no saved position; Play starts the highest quality at once.
 export const PlayLineMovie: Story = {
   decorators: [(Story) => <main className="isolate"><Story /></main>],

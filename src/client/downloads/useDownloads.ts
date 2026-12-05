@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { applyEvent, type Snapshot } from './model';
 
-const liveTypes = ['torrents', 'queue', 'grab', 'problem'] as const;
+const liveTypes = ['torrents', 'queue', 'grab', 'problem', 'download-order'] as const;
 
 // Pages listening for Plex's 'watch' event, which names the show or movie (its Plex ratingKey) just played, paused, stopped
 // or watched. Null means any title may have changed: the stream reopened, and events sent while it was closed are lost.

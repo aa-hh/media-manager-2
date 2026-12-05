@@ -1,5 +1,5 @@
 import { Download, RefreshCw, SearchX } from 'lucide-react';
-import { use, useCallback, useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { use, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Callout } from './components/ui/callout';
@@ -8,6 +8,7 @@ import { ChipFit } from './components/ui/chip-fit';
 import { ChipReleaseState } from './components/ui/chip-release-state';
 import { Dialog } from './components/ui/dialog';
 import { DialogCountsAs } from './components/ui/dialog-counts-as';
+import { DownloadOrderPick, type DownloadOrderChoice } from './components/ui/download-order-pick';
 import { SelectContent, SelectItem } from './components/ui/dropdown-menu';
 import { EmptyState } from './components/ui/empty-state';
 import { LineInsetNotice } from './components/ui/line-inset-notice';
@@ -20,6 +21,7 @@ import { useToastManager } from './components/ui/toast';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import type { SubjectProgress } from './library/progress';
 import { MediaServerContext } from './mediaServer';
+import { orderChoiceKnown, pickPreview } from './title/downloadOrder';
 import { hold, release, useHeld } from './sends';
 import { fitKindOf, formatSize, formatsOf, historyOf, qualityParts, releaseStateOf, scoresExist, seasonName, splitReleaseName, visibleReleases } from './releaseView';
 import { cn } from '@/lib/utils';
@@ -162,6 +164,10 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
   const [picked, setPicked] = useState<string | undefined>(undefined);
   const [panel, setPanel] = useState<'decision' | undefined>(undefined);
   const [choice, setChoice] = useState<Choice>('replace');
+  // A season pack's download order is the show's, not the release's, so it survives a change of picked release.
+  const [order, setOrder] = useState<{ choice: DownloadOrderChoice; remembered: boolean }>({ choice: 'all', remembered: false });
+  const orderPicked = useRef(false);
+  const orderAnswered = useRef(false);
   // Which episode the release is grabbed as; it starts at the searched one each time the dialog opens.
   const [countsAs, setCountsAs] = useState<{ open: boolean; episodeId: number | undefined }>({ open: false, episodeId: undefined });
   const [qualityFilter, setQualityFilter] = useState<string>(ALL);
@@ -209,6 +215,36 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
     void load(false);
   }, [load]);
 
+  // The show's last choice; a failed read leaves All at once. A click before the answer keeps the click.
+  const orderSeries = target.kind === 'season' ? target.seriesId : null;
+  useEffect(() => {
+    if (orderSeries === null) return undefined;
+    const controller = new AbortController();
+    fetch(`/api/download-order/choice?seriesId=${orderSeries}`, { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401) {
+          onUnauthenticated();
+          return;
+        }
+        const body = await readBody(response);
+        if (!response.ok || controller.signal.aborted || (body.choice !== 'all' && body.choice !== 'order')) return;
+        orderAnswered.current = true;
+        if (!orderPicked.current) setOrder({ choice: body.choice, remembered: body.remembered === true });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [orderSeries, onUnauthenticated]);
+  const pickOrder = (next: DownloadOrderChoice) => {
+    orderPicked.current = true;
+    setOrder((current) => ({ ...current, choice: next }));
+  };
+  // The grab carries no order; the server reads the show's choice, so it is saved first. A failed save never stops the grab.
+  // A choice that is only the default (the read failed and the owner never clicked) is not saved over the show's own.
+  const saveOrder = async () => {
+    if (target.kind !== 'season' || !orderChoiceKnown(orderAnswered.current, orderPicked.current)) return;
+    await postJson('/api/download-order/choice', { seriesId: target.seriesId, choice: order.choice }).catch(() => undefined);
+  };
+
   const releases = list.kind === 'ready' ? list.stored.releases : noReleases;
   const owned = list.kind === 'ready' ? list.stored.owned ?? null : null;
   const { shown, hidden } = visibleReleases(searchedTarget, releases, episodes);
@@ -243,6 +279,7 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
     if (!hold(sendingKey(guid))) return;
     setOutcome(undefined);
     try {
+      await saveOrder();
       const response = await postJson('/api/grabs', {
         target: targetBody(target),
         guid,
@@ -285,6 +322,7 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
     if (!hold(sendingKey(guid))) return;
     setOutcome(undefined);
     try {
+      await saveOrder();
       const response = await postJson('/api/second-versions', { target: targetBody(target), guid });
       if (response.status === 401) {
         onUnauthenticated();
@@ -408,7 +446,25 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
     && (targetEpisode.sceneSeasonNumber !== targetEpisode.seasonNumber || targetEpisode.sceneEpisodeNumber !== targetEpisode.episodeNumber)
     ? `S${pad(targetEpisode.sceneSeasonNumber)}E${pad(targetEpisode.sceneEpisodeNumber)}`
     : undefined;
-  const notices = list.kind === 'failed'
+  const now = Date.now();
+  const seasonEpisodes = target.kind === 'season' ? episodes.filter((episode) => episode.seasonNumber === target.seasonNumber) : [];
+  const aired = (episode: OwnedEpisode) => episode.airDate !== null && Date.parse(episode.airDate) <= now;
+  const listOrder = target.kind === 'season' && !seasonEpisodes.some((episode) => episode.hasFile)
+    ? pickPreview({ choice: order.choice, place: 'list', episodes: seasonEpisodes.map((episode) => ({ episodeNumber: episode.episodeNumber, aired: aired(episode), inPack: true, owned: false })) })
+    : undefined;
+  const listPick = listOrder === undefined ? null : (
+    <DownloadOrderPick
+      place="list"
+      value={order.choice}
+      onValueChange={pickOrder}
+      startEpisode={listOrder.start}
+      hint={order.remembered}
+      boxes={listOrder.boxes}
+      sentence={listOrder.sentence}
+      disabled={grabbing}
+    />
+  );
+  const failedNotice = list.kind === 'failed'
     ? (
       <LineInsetNotice role="alert" action={<Button variant="outline" size="row" icon={<RefreshCw />} onClick={() => void load(false)}>Try again</Button>}>
         {list.problem}
@@ -425,6 +481,12 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
         {outcome !== undefined && !outcome.outOfDate && panel !== 'decision' && <LineInsetNotice role="alert">{outcome.message}</LineInsetNotice>}
       </>
     );
+  const notices = (
+    <>
+      {listPick}
+      {failedNotice}
+    </>
+  );
 
   const empty = list.kind === 'ready' && shown.length === 0;
   const filter = list.kind === 'loading'
@@ -588,6 +650,28 @@ export function PickRelease({ target, name, episodes, movieHasFile, variant, liv
             />
           </RadioGroup>
         )}
+        {replacing && target.kind === 'season' && (() => {
+          const inPack = new Set(packEpisodes.map((episode) => episode.id));
+          const version = secondAllowed ? choice : 'replace';
+          const preview = pickPreview({
+            choice: order.choice,
+            place: 'dialog',
+            version,
+            episodes: seasonEpisodes.map((episode) => ({ episodeNumber: episode.episodeNumber, aired: aired(episode), inPack: inPack.has(episode.id), owned: episode.hasFile })),
+          });
+          return (
+            <DownloadOrderPick
+              place="dialog"
+              value={order.choice}
+              onValueChange={pickOrder}
+              startEpisode={preview.start}
+              hint={order.remembered}
+              boxes={preview.boxes}
+              sentence={preview.sentence}
+              disabled={grabbing}
+            />
+          );
+        })()}
         {target.service === 'sonarr' && target.kind === 'episode' && episodes.length > 0 && targetEpisode !== undefined && countsAsEpisode !== undefined && (
           <DialogCountsAs
             open={countsAs.open}

@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { BarSelection, BarSelectionAction } from '@/components/ui/bar-selection';
 import { Button } from '@/components/ui/button';
 import { Collapsible } from '@/components/ui/collapsible-trigger';
+import { DownloadOrderDownloading } from '@/components/ui/download-order-downloading';
 import { EmptyState } from '@/components/ui/empty-state';
 import { RowEpisode, RowEpisodeHeader } from '@/components/ui/row-episode';
 import { RowSeason, RowSeasonHeader } from '@/components/ui/row-season';
@@ -12,12 +13,13 @@ import { StatusInline } from '@/components/ui/status-inline';
 import { Table } from '@/components/ui/table';
 import { ToggleBookmark } from '@/components/ui/toggle-bookmark';
 import { Tooltip } from '@/components/ui/tooltip';
-import { formatBytes, type Snapshot } from '../downloads/model';
+import { formatBytes, type Pack, type Snapshot } from '../downloads/model';
 import type { EpisodeDetail, Playable, SecondVersion, SeriesDetail, SeriesWatch, TrackedHitAndRun } from '../library/api';
 import { seedingFacts, type SubjectProgress } from '../library/progress';
 import { plexWebUrl, type PlayMode, type StartFrom } from '../library/watch';
 import type { ReleaseTarget } from '../PickRelease';
 import { lazyScreen } from '../lazyScreen';
+import { boxLook, canGetFirst, lineSentence, rowStatus, seasonLine, type RowStatus } from './downloadOrder';
 import { EpisodeDetails } from './EpisodeDetails';
 import { itemMarks, playableEpisode, rowSecondLine } from './playLine';
 import { episodeMarks, episodeWord, relativeAirDate, seasonAirDates, seasonMonitoredState, seasonQuality, seasonStatus } from './rows';
@@ -126,21 +128,26 @@ type EpisodeRowProps = {
   machineIdentifier: string;
   /** The episode the header plays: its still glows. */
   next: boolean;
+  /** The status while the episode's season pack is live; null keeps the usual status. */
+  order: RowStatus | null;
 };
 
 // The progress map is rebuilt on every stream event, so its entries are compared by what the row prints.
 const sameLive = (a: SubjectProgress | undefined, b: SubjectProgress | undefined) => (
   a === b || (a !== undefined && b !== undefined && a.word === b.word && a.tone === b.tone && a.percent === b.percent)
 );
+const sameOrder = (a: RowStatus | null, b: RowStatus | null) => (
+  a === b || (a !== null && b !== null && a.label === b.label && a.variant === b.variant && a.percent === b.percent)
+);
 const sameRow = (prev: EpisodeRowProps, next: EpisodeRowProps) => (Object.keys(next) as Array<keyof EpisodeRowProps>)
-  .every((key) => (key === 'live' ? sameLive(prev.live, next.live) : prev[key] === next[key]));
+  .every((key) => (key === 'live' ? sameLive(prev.live, next.live) : key === 'order' ? sameOrder(prev.order, next.order) : prev[key] === next[key]));
 
 const noVersions: SecondVersion[] = [];
 const noEpisodes: EpisodeDetail[] = [];
 
 const EpisodeRow = memo(function EpisodeRow({
   episode, live, protectedIds, now, selected, detailsOpen, pickOpen, tabIndex, problem, sent, secondVersions, hitAndRun, snapshot, profile, seriesPath, pickBand, handlers, onUnauthenticated, last = false,
-  playable, playMode, machineIdentifier, next,
+  playable, playMode, machineIdentifier, next, order,
 }: EpisodeRowProps) {
   const rowKey = episodeKey(episode.id);
   const word = episodeWord(episode, live, protectedIds, now);
@@ -192,9 +199,10 @@ const EpisodeRow = memo(function EpisodeRow({
         size={episode.file === null ? undefined : formatBytes(episode.file.size)}
         status={(
           <>
-            {word !== null && <StatusChip look={episodeLook(word, live)} />}
-            {word === null && upcoming && <StatusChip look={{ label: 'Not out yet', variant: 'plain' }} />}
-            {word === null && !upcoming && versionCount > 1 && <StatusChip look={{ label: `${versionCount} versions`, variant: 'plain' }} />}
+            {order !== null && <Badge variant={order.variant} percent={order.percent}>{order.label}</Badge>}
+            {order === null && word !== null && <StatusChip look={episodeLook(word, live)} />}
+            {order === null && word === null && upcoming && <StatusChip look={{ label: 'Not out yet', variant: 'plain' }} />}
+            {order === null && word === null && !upcoming && versionCount > 1 && <StatusChip look={{ label: `${versionCount} versions`, variant: 'plain' }} />}
             {statusLine(problem, sent)}
           </>
         )}
@@ -291,6 +299,10 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [sent, setSent] = useState<Record<string, Sent>>({});
   const [refresh, setRefresh] = useState<'sending' | Sent | undefined>(undefined);
+  // One order change at a time; the server answers with the new pack, which also arrives on the event stream.
+  const [orderSending, setOrderSending] = useState(false);
+  const orderInFlight = useRef(false);
+  const [orderFailure, setOrderFailure] = useState<Record<string, string>>({});
   const containerRef = useRef<HTMLDivElement>(null);
   const now = Math.floor(Date.now() / 60_000) * 60_000;
   const seriesId = detail.id;
@@ -422,6 +434,37 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
     setPanel(next);
     setLastPick(next);
   };
+  const packs = useMemo(() => (snapshot?.orders ?? []).filter((pack) => pack.seriesId === seriesId), [snapshot, seriesId]);
+  // Posted the way postAction does, but read here: a 409 carries the reason to show.
+  const sendOrder = async (hash: string, body: { mode: Pack['mode'] } | { first: number }) => {
+    if (orderInFlight.current) return;
+    orderInFlight.current = true;
+    setOrderSending(true);
+    setOrderFailure((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== hash)));
+    let failure: string | undefined = "rTorrent didn't answer.";
+    try {
+      const response = await fetch(`/api/download-order/${encodeURIComponent(hash)}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'media-manager-2' },
+        body: JSON.stringify(body),
+      });
+      if (response.status === 401) {
+        failure = undefined;
+        onUnauthenticated();
+      } else if (response.ok) failure = undefined;
+      else if (response.status === 409) {
+        const reason = await response.json().then((answer: { reason?: unknown }) => answer.reason, () => undefined);
+        if (typeof reason === 'string') failure = reason;
+      }
+    } catch {
+      // Unreachable server: the generic failure stands.
+    } finally {
+      orderInFlight.current = false;
+      setOrderSending(false);
+    }
+    if (failure !== undefined) setOrderFailure((current) => ({ ...current, [hash]: failure }));
+  };
   const search = async (key: string, body: unknown) => {
     const ok = await sendAction('/api/library/search', body, onUnauthenticated);
     setSent((current) => ({ ...current, [key]: ok ? 'sent' : 'failed' }));
@@ -530,6 +573,9 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
             ? 'No episodes listed yet'
             : `${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'} · ${onCount === episodes.length ? 'all' : onCount} monitored`;
           const status = seasonStatus(episodes, (episode) => progress.get(episodeKey(episode.id)), { onDisk: episodeFileCount, total: episodeCount }, now);
+          const pack = packs.find((candidate) => candidate.seasonNumber === season.seasonNumber);
+          const packLine = pack === undefined ? undefined : seasonLine(pack, watch, episodes, episodeFileCount, now);
+          const packEpisodes = new Map((pack?.episodes ?? []).map((episode) => [episode.episodeId, episode]));
           return (
             <Fragment key={key}>
               <RowSeason
@@ -543,9 +589,9 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
                 open={isOpen}
                 bookmark={<ToggleBookmark state={monitored} onToggle={() => toggleSeason(season.seasonNumber)} />}
                 title={label}
-                counts={<>{counts}{statusOf(key)}</>}
+                counts={<>{packLine?.counts ?? counts}{statusOf(key)}</>}
                 airDates={seasonAirDates(episodes, now) || '–'}
-                status={(
+                status={packLine !== undefined ? <StatusChip look={{ label: packLine.status, variant: 'plain' }} /> : (
                   <StatusChip
                     look={{
                       label: status.label,
@@ -575,6 +621,21 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
                   </>
                 )}
               />
+              {pack !== undefined && (
+                <DownloadOrderDownloading
+                  boxes={pack.episodes.map((episode) => ({
+                    episodeNumber: episode.episodeNumber,
+                    look: boxLook(pack, episode, watch),
+                    onClick: canGetFirst(episode) ? () => void sendOrder(pack.hash, { first: episode.episodeId }) : undefined,
+                  }))}
+                  sentence={lineSentence(pack, watch)}
+                  value={pack.mode}
+                  onValueChange={(mode) => { if (mode !== pack.mode) void sendOrder(pack.hash, { mode }); }}
+                  startEpisode={pack.startEpisode}
+                  failure={orderFailure[pack.hash]}
+                  disabled={orderSending}
+                />
+              )}
               <Collapsible open={pickOpen(key)}>
                 <CollapsiblePrimitive.Panel className={openPanel}>{pickBand(key)}</CollapsiblePrimitive.Panel>
               </Collapsible>
@@ -610,6 +671,7 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
                         playMode={playMode}
                         machineIdentifier={watch !== null && watch.kind === 'ok' ? watch.machineIdentifier : ''}
                         next={episode.id === nextEpisodeId}
+                        order={packEpisodes.has(episode.id) ? rowStatus(packEpisodes.get(episode.id)!, watch) : null}
                       />
                     );
                   })}

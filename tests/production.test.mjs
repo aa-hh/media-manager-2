@@ -80,6 +80,8 @@ const relinkModuleUrl = new URL('../dist/server/relink.js', import.meta.url).hre
 const searchesModuleUrl = new URL('../dist/server/searches.js', import.meta.url).href;
 const executablesModuleUrl = new URL('../dist/server/executables.js', import.meta.url).href;
 const importsModuleUrl = new URL('../dist/server/imports.js', import.meta.url).href;
+const downloadOrderModuleUrl = new URL('../dist/server/downloadOrder.js', import.meta.url).href;
+const earlyImportModuleUrl = new URL('../dist/server/earlyImport.js', import.meta.url).href;
 const torrentsModuleUrl = new URL('../dist/server/torrents.js', import.meta.url).href;
 const torrentFilesModuleUrl = new URL('../dist/server/torrentFiles.js', import.meta.url).href;
 const titleDeleteModuleUrl = new URL('../dist/server/titleDelete.js', import.meta.url).href;
@@ -7976,7 +7978,7 @@ test('problems record each fix attempt and its result', async (t) => {
     assert.equal(problems.status, 200);
     assert.deepEqual(await problems.json(), []);
     const downloads = await app.request('/api/downloads', { headers: { Cookie: session } });
-    assert.deepEqual(Object.keys(await downloads.json()).sort(), ['grabs', 'problems', 'queue', 'torrents']);
+    assert.deepEqual(Object.keys(await downloads.json()).sort(), ['grabs', 'orders', 'problems', 'queue', 'torrents']);
     assert.equal((await app.request('/api/problems/history?type=nope&id=1', { headers: { Cookie: session } })).status, 400);
     database.close();
   });
@@ -12570,6 +12572,19 @@ test('the downloads screen joins torrents, queue items and problems into rows', 
     assert.deepEqual(applyEvent(snapshot, 'problem', problem({ state: 'resolved' })).problems, []);
     assert.equal(applyEvent(snapshot, 'unknown', {}), snapshot);
   });
+
+  // Dropping the 'download-order' case, keeping two copies of one pack, or keeping a pack after its null event turns this red.
+  await t.test('download order line: a pack event adds, replaces and removes that pack', () => {
+    const pack = { hash, seriesId: 7, seasonNumber: 2, mode: 'all', version: 'tracked', automatic: false, startEpisode: 1, first: [], clicked: false, episodes: [] };
+    const other = { ...pack, hash: 'EF'.repeat(20) };
+    // A snapshot from a server without packs has no orders field.
+    const added = applyEvent({ torrents: [], queue: [], grabs: [], problems: [] }, 'download-order', { hash, pack });
+    assert.deepEqual(added.orders, [pack]);
+    const both = applyEvent(added, 'download-order', { hash: other.hash, pack: other });
+    const changed = { ...pack, mode: 'order', first: [3, 4] };
+    assert.deepEqual(applyEvent(both, 'download-order', { hash, pack: changed }).orders.map((entry) => [entry.hash, entry.mode]), [[other.hash, 'all'], [hash, 'order']]);
+    assert.deepEqual(applyEvent(both, 'download-order', { hash, pack: null }).orders, [other]);
+  });
 });
 
 test('a hand grab marks its torrent grab record as by hand, whichever record arrives first', async (t) => {
@@ -14114,6 +14129,196 @@ test('title page Play follows Plex watch status', async (t) => {
       { label: 'Play', line1: '2 h 46 min · plays 2160p WEB-DL', line2: 'Highest quality of 2 versions', resumeAtMs: null });
     assert.deepEqual(moviePlayLine({ ...film, viewOffsetMs: 3_909_000 }, 166, quality),
       { label: 'Resume', line1: 'Stopped at 1:05:09', line2: '1 h 41 min left of 2 h 46 min', resumeAtMs: 3_909_000 });
+  });
+});
+
+test('download order line: the season pack order reads the same on the title page and at the pick', async (t) => {
+  // downloadOrder.ts has no runtime imports, so it loads from source with Node's type stripping.
+  const { stripTypeScriptTypes } = await import('node:module');
+  const source = await readFile(new URL('../src/client/title/downloadOrder.ts', import.meta.url), 'utf8');
+  const {
+    episodeList, boxLook, canGetFirst, rowStatus, lineSentence, pickPreview, seasonLine, packHeaderLine, notDownloadedPlay,
+    orderChoiceKnown, keepMonitored,
+  } = await import(`data:text/javascript,${encodeURIComponent(stripTypeScriptTypes(source))}`);
+
+  const moving = ['even', 'first', 'next', 'later'];
+  const pe = (n, state, rest = {}) => ({ episodeId: 100 + n, episodeNumber: n, owned: false, state, percent: moving.includes(state) ? 40 : null, ...rest });
+  const pack = (episodes, rest = {}) => ({
+    hash: 'AB'.repeat(20), seriesId: 7, seasonNumber: 2, mode: 'order', version: 'tracked', automatic: false, startEpisode: 1, first: [], clicked: false, episodes, ...rest,
+  });
+  const watch = (numbers) => ({ kind: 'ok', machineIdentifier: 'm', ratingKey: 'S', leafCount: 0, viewedLeafCount: 0, nextEpisode: null, episodes: Object.fromEntries(numbers.map((n) => [String(100 + n), {}])) });
+  // Ten episodes where E09 and E10 have not aired: eight count. `states` sets E01 onwards.
+  const season = (states, rest = {}) => pack([...states.map((state, index) => pe(index + 1, state)), pe(9, 'unavailable'), pe(10, 'unavailable')], rest);
+
+  // Listing numbers out of order, missing the "and", or not folding a run of three into "to" turns this red.
+  await t.test('download order line: episode lists', () => {
+    const cases = [[[4], 'E04'], [[9, 10], 'E09 and E10'], [[1, 3, 5], 'E01, E03 and E05'], [[20, 21, 22], 'E20 to E22'], [[7, 3], 'E07 and E03'], [[1, 2, 3, 7], 'E01 to E03 and E07']];
+    for (const [numbers, text] of cases) assert.equal(episodeList(numbers), text, JSON.stringify(numbers));
+  });
+
+  // Lime for an episode Plex does not have yet, an owned file drawn as part of the order, or a finished file left grey in order mode turns this red.
+  await t.test('download order line: the box look for each state', () => {
+    const plex = watch([3]);
+    const cases = [
+      [pe(1, 'downloaded', { owned: true }), 'order', 'owned'],
+      [pe(9, 'unavailable'), 'order', 'unavailable'],
+      [pe(3, 'imported'), 'order', 'ready'],
+      [pe(3, 'imported'), 'all', 'ready'],
+      [pe(4, 'imported'), 'order', 'first'],
+      [pe(4, 'imported'), 'all', 'even'],
+      [pe(5, 'adding'), 'order', 'first'],
+      [pe(5, 'downloaded'), 'all', 'even'],
+      [pe(6, 'even'), 'all', 'even'],
+      [pe(6, 'first'), 'order', 'first'],
+      [pe(7, 'next'), 'order', 'next'],
+      [pe(8, 'later'), 'order', 'later'],
+    ];
+    for (const [episode, mode, look] of cases) assert.equal(boxLook(pack([episode], { mode }), episode, plex), look, `${episode.state} ${mode}`);
+    // Waiting for Plex to list an imported episode when there is no Plex watch data (Jellyfin, Plex off or unreachable) turns this red.
+    for (const none of [{ kind: 'off' }, { kind: 'unavailable' }]) {
+      assert.equal(boxLook(pack([pe(4, 'imported')]), pe(4, 'imported'), none), 'ready', JSON.stringify(none));
+      assert.equal(boxLook(pack([pe(5, 'adding')]), pe(5, 'adding'), none), 'first', JSON.stringify(none));
+    }
+    // Treating null watch data (Plex answered but has no entry for the show) as no Plex data, and so drawing it ready, turns this red.
+    assert.equal(boxLook(pack([pe(4, 'imported')]), pe(4, 'imported'), null), 'first');
+    assert.deepEqual(['even', 'first', 'next', 'later', 'adding', 'downloaded', 'imported', 'unavailable'].map((state) => canGetFirst(pe(1, state))), [true, true, true, true, false, false, false, false]);
+  });
+
+  // Saying Ready to play before Plex has the episode, or Downloading for a finished one, turns this red.
+  await t.test('download order line: the episode row status', () => {
+    const plex = watch([1]);
+    assert.deepEqual(rowStatus(pe(1, 'imported'), plex), { label: 'Ready to play', variant: 'best' });
+    assert.deepEqual(rowStatus(pe(2, 'imported'), plex), { label: 'Adding to Plex', variant: 'neutral' });
+    assert.deepEqual(rowStatus(pe(2, 'adding'), plex), { label: 'Adding to Plex', variant: 'neutral' });
+    assert.deepEqual(rowStatus(pe(2, 'downloaded'), plex), { label: 'Downloaded, plays when the season finishes', variant: 'neutral' });
+    assert.deepEqual(rowStatus(pe(2, 'first', { percent: 48 }), plex), { label: 'Downloading 48%', variant: 'live', percent: 48 });
+    assert.equal(rowStatus(pe(2, 'first', { owned: true }), plex), null);
+    assert.equal(rowStatus(pe(9, 'unavailable'), plex), null);
+    // Saying Adding to Plex for an imported episode when there is no Plex watch data turns this red.
+    for (const none of [{ kind: 'off' }, { kind: 'unavailable' }]) {
+      assert.deepEqual(rowStatus(pe(2, 'imported'), none), { label: 'Ready to play', variant: 'best' }, JSON.stringify(none));
+      assert.deepEqual(rowStatus(pe(2, 'adding'), none), { label: 'Adding to Plex', variant: 'neutral' }, JSON.stringify(none));
+    }
+    // Saying Ready to play when Plex answered but has no entry for the show (null watch data) turns this red.
+    assert.deepEqual(rowStatus(pe(2, 'imported'), null), { label: 'Adding to Plex', variant: 'neutral' });
+  });
+
+  // Counting not-aired episodes, missing the Adding to Plex case, or keeping the click hint on a long season turns this red.
+  await t.test('download order line: the sentence under a downloading season', () => {
+    const three = watch([1, 2, 3]);
+    const two = watch([1, 2]);
+    const cases = [
+      [season(Array(8).fill('even'), { mode: 'all', automatic: true }), three,
+        'Found automatically, so it uses what this show had last time. Every aired episode is downloading side by side.'],
+      [season(Array(8).fill('even'), { mode: 'all' }), three, 'Nothing ready yet. All 8 aired episodes are downloading side by side.'],
+      [season(['imported', 'imported', 'imported', 'even', 'even', 'even', 'even', 'even'], { mode: 'all', automatic: true }), three,
+        '3 of 8 ready to watch. All 8 aired episodes are downloading side by side.'],
+      [season(['imported', 'imported', 'imported', 'adding', 'first', 'first', 'next', 'next'], { first: [5, 6] }), three,
+        '3 of 8 ready to watch. E04 is being added to Plex. E05 and E06 come next; every episode still downloads.'],
+      [season(['imported', 'imported', 'imported', 'imported', 'first', 'next', 'next', 'later'], { first: [5] }), three,
+        '3 of 8 ready to watch. E04 is being added to Plex. E05 comes next; every episode still downloads.'],
+      [season(['imported', 'imported', 'first', 'next', 'next', 'later', 'first', 'later'], { first: [7, 3], clicked: true }), two,
+        '2 of 8 ready to watch. E07 and E03 come first; every episode still downloads. Click an episode to get it first.'],
+      [season(['later', 'later', 'later', 'later', 'later', 'later', 'first', 'later'], { first: [7], clicked: true }), two,
+        'Nothing ready yet. E07 comes first; every episode still downloads. Click an episode to get it first.'],
+      [season(['imported', 'imported', 'later', 'later', 'later', 'later', 'later', 'later'], { clicked: true }), two,
+        '2 of 8 ready to watch. Every episode still downloads. Click an episode to get it first.'],
+      [pack(Array.from({ length: 14 }, (_, index) => pe(index + 1, index < 2 ? 'first' : 'later')), { first: [1, 2] }), two,
+        'Nothing ready yet. E01 and E02 come first; every episode still downloads.'],
+      [season(['imported', 'imported', 'first', 'first', 'next', 'next', 'later', 'later'], { first: [3, 4] }), two,
+        '2 of 8 ready to watch. Darker episodes come first; every episode still downloads. Click an episode to get it first.'],
+      // Without Plex watch data an imported episode counts as ready; only one whose import was just sent reads as being added.
+      [season(['imported', 'imported', 'imported', 'adding', 'first', 'first', 'next', 'next'], { first: [5, 6] }), { kind: 'unavailable' },
+        '3 of 8 ready to watch. E04 is being added to Plex. E05 and E06 come next; every episode still downloads.'],
+      // Counting imported episodes as ready when Plex answered but has no entry for the show (null watch data) turns this red.
+      [season(['imported', 'imported', 'imported', 'adding', 'first', 'first', 'next', 'next'], { first: [5, 6] }), null,
+        'Nothing ready yet. E01 to E04 are being added to Plex. E05 and E06 come next; every episode still downloads.'],
+      [season(['imported', 'imported', 'imported', 'imported', 'first', 'first', 'next', 'later'], { first: [5, 6] }), { kind: 'off' },
+        '4 of 8 ready to watch. Darker episodes come first; every episode still downloads. Click an episode to get it first.'],
+    ];
+    for (const [given, plex, sentence] of cases) assert.equal(lineSentence(given, plex), sentence);
+  });
+
+  // Starting Keep at E01, counting owned files as part of the order, or dropping the not-aired tail turns this red.
+  await t.test('download order line: the choice before the grab', () => {
+    const ep = (n, rest = {}) => ({ episodeNumber: n, aired: true, inPack: true, owned: false, ...rest });
+    const ten = Array.from({ length: 10 }, (_, index) => ep(index + 1, { aired: index < 8 }));
+    const owned = Array.from({ length: 8 }, (_, index) => ep(index + 1, { owned: index < 3 }));
+    const cases = [
+      [{ choice: 'all', place: 'list', episodes: ten }, 1, 'Every episode downloads side by side, and they finish around the same time. E09 and E10 have not aired yet.'],
+      [{ choice: 'order', place: 'list', episodes: ten.slice(0, 8) }, 1, 'Darker episodes come first. Every episode still downloads; only the order changes.'],
+      [{ choice: 'order', place: 'list', episodes: ten.slice(0, 10).map((entry) => (entry.episodeNumber === 9 ? { ...entry, aired: true } : entry)) }, 1,
+        'Darker episodes come first. Every episode still downloads; only the order changes. E10 has not aired yet.'],
+      [{ choice: 'order', place: 'dialog', version: 'second', episodes: owned }, 4,
+        'You have E01 to E03, so it starts at E04. Their new versions come last. Every episode still downloads; only the order changes.'],
+      [{ choice: 'order', place: 'dialog', version: 'second', episodes: owned.map((entry) => ({ ...entry, owned: true })) }, 1, 'Every episode still downloads; only the order changes.'],
+      [{ choice: 'order', place: 'dialog', version: 'replace', episodes: owned }, 1,
+        'Replacing starts from scratch, so E01 and E02 come first. Your current files play until their replacements arrive. Every episode still downloads.'],
+      [{ choice: 'all', place: 'dialog', version: 'replace', episodes: Array.from({ length: 15 }, (_, index) => ep(index + 1, { inPack: index !== 13 })) }, 1,
+        'Every episode downloads side by side, and they finish around the same time. E14 is not in this pack.'],
+      [{ choice: 'all', place: 'dialog', version: 'replace', episodes: Array.from({ length: 22 }, (_, index) => ep(index + 1, { inPack: index !== 13, aired: index < 19 })) }, 1,
+        'Every episode downloads side by side, and they finish around the same time. E14 is not in this pack; E20 to E22 have not aired.'],
+    ];
+    for (const [given, start, sentence] of cases) {
+      const preview = pickPreview(given);
+      assert.equal(preview.sentence, sentence);
+      assert.equal(preview.start, start, sentence);
+    }
+    const looks = (given) => pickPreview(given).boxes.map((box) => box.look);
+    assert.deepEqual(looks({ choice: 'order', place: 'list', episodes: ten }), ['first', 'first', 'next', 'next', 'later', 'later', 'later', 'later', 'unavailable', 'unavailable']);
+    assert.deepEqual(looks({ choice: 'all', place: 'list', episodes: ten }), [...Array(8).fill('even'), 'unavailable', 'unavailable']);
+    assert.deepEqual(looks({ choice: 'order', place: 'dialog', version: 'second', episodes: owned }), ['owned', 'owned', 'owned', 'first', 'first', 'next', 'next', 'later']);
+    assert.deepEqual(looks({ choice: 'order', place: 'dialog', version: 'replace', episodes: owned }), ['first', 'first', 'next', 'next', 'later', 'later', 'later', 'later']);
+  });
+
+  // Counting the season's files from Sonarr's stale list, or reading the pack's line when Plex has a saved position, turns this red.
+  await t.test('download order line: the season row and the header while a pack is live', () => {
+    const now = Date.parse('2026-12-01T00:00:00Z');
+    const given = season(['imported', 'imported', 'imported', 'adding', 'first', 'first', 'next', 'next']);
+    const episodes = Array.from({ length: 10 }, (_, index) => ({ airDate: index < 8 ? '2026-11-01T00:00:00Z' : '2026-12-20T00:00:00Z' }));
+    assert.deepEqual(seasonLine(given, watch([1, 2, 3]), episodes, 3, now), { status: 'Downloading 3 of 8', counts: '10 episodes · 8 aired · 3 on disk' });
+    const play = { label: 'Play S2 E1', line1: 'S2 E1 · The Keeper’s Log', line2: '52 min', resumeAtMs: null };
+    const keeper = { episodeNumber: 1, title: 'The Keeper’s Log' };
+    assert.deepEqual(packHeaderLine(play, keeper, given, watch([1, 2, 3])),
+      { label: 'Play S2 E1', line1: 'Episode 1 is ready · The Keeper’s Log · 52 min', line2: '3 of 8 ready to watch', resumeAtMs: null });
+    const resume = { ...play, resumeAtMs: 60_000 };
+    assert.equal(packHeaderLine(resume, keeper, given, watch([1, 2, 3])), resume);
+    assert.equal(packHeaderLine(play, keeper, undefined, watch([1, 2, 3])), play);
+  });
+
+  // Showing the disabled Play without Plex naming the next episode (falling back to the earliest aired one without a
+  // file), while something can play, for a season that has files, or without the pack's line 2 turns this red.
+  await t.test('download order line: the header for a season not downloaded yet', () => {
+    const ep = (id, seasonNumber, episodeNumber, hasFile) => ({ id, seasonNumber, episodeNumber, hasFile, airDate: '2026-11-01T00:00:00Z', title: `Episode ${id}` });
+    const episodes = [ep(1, 0, 1, false), ep(11, 1, 1, true), ep(12, 1, 2, true), ep(21, 2, 1, false), ep(22, 2, 2, false)];
+    const plexNext = { ...watch([]), nextEpisode: { seasonNumber: 2, episodeNumber: 1 } };
+    const waiting = { label: 'Play S2 E1', line1: 'Season 2 isn\'t downloaded yet', line2: 'Pick a season pack below to start' };
+    assert.deepEqual(notDownloadedPlay(episodes, plexNext, [], false), waiting);
+    assert.deepEqual(notDownloadedPlay(episodes, plexNext, [season(Array(8).fill('even'), { seasonNumber: 2 })], false), { ...waiting, line2: 'Nothing ready yet' });
+    assert.equal(notDownloadedPlay(episodes, plexNext, [], true), null);
+    assert.equal(notDownloadedPlay(episodes.map((entry) => (entry.id === 22 ? { ...entry, hasFile: true } : entry)), plexNext, [], false), null);
+    for (const none of [null, { kind: 'off' }, { kind: 'unavailable' }, watch([])]) {
+      assert.equal(notDownloadedPlay(episodes, none, [], false), null, JSON.stringify(none));
+    }
+  });
+
+  // Saving the show's choice when the read failed and the owner never clicked (so it is only the All at once default) turns this red.
+  await t.test('download order line: the pick saves the choice only when it is known', () => {
+    assert.deepEqual([[true, false], [false, true], [true, true], [false, false]].map(([answered, clicked]) => orderChoiceKnown(answered, clicked)),
+      [true, true, true, false]);
+  });
+
+  // Taking the re-read's monitored bookmark over the page's own, or keeping the page's stale files and counts, turns this red.
+  await t.test('download order line: a re-read of the show keeps the page\'s monitored bookmarks', () => {
+    const current = { episodes: [{ id: 1, monitored: false, hasFile: false }], seasons: [{ seasonNumber: 1, monitored: false, statistics: { episodeFileCount: 0 } }] };
+    const reread = {
+      episodes: [{ id: 1, monitored: true, hasFile: true }, { id: 2, monitored: true, hasFile: false }],
+      seasons: [{ seasonNumber: 1, monitored: true, statistics: { episodeFileCount: 1 } }, { seasonNumber: 2, monitored: true, statistics: { episodeFileCount: 0 } }],
+    };
+    assert.deepEqual(keepMonitored(current, reread), {
+      episodes: [{ id: 1, monitored: false, hasFile: true }, { id: 2, monitored: true, hasFile: false }],
+      seasons: [{ seasonNumber: 1, monitored: false, statistics: { episodeFileCount: 1 } }, { seasonNumber: 2, monitored: true, statistics: { episodeFileCount: 0 } }],
+    });
   });
 });
 
@@ -17581,6 +17786,509 @@ test('the desktop player reads mpv\'s whole track list from one reply and starts
     { id: 42, type: 'sub', 'ff-index': null, lang: null, title: null, codec: 'eia_608', external: false, selected: true, default: true },
   ]);
   for (const nothing of [null, '', 'not json', '{}']) assert.deepEqual(tracksFrom(nothing), []);
+});
+
+test('download order: a season pack keeps two episodes on high priority and remembers the show\'s choice', async (t) => {
+  const { applicationMigrations, migrateDatabase } = await import(databaseModuleUrl);
+  const { createEventHub } = await import(eventsModuleUrl);
+  const { getPreference, setPreference } = await import(preferencesModuleUrl);
+  const { createDownloadOrder } = await import(downloadOrderModuleUrl);
+  const hash = 'AB'.repeat(20);
+  const season = (count, owned = []) => Array.from({ length: count }, (_, index) => (
+    { id: 101 + index, seasonNumber: 1, episodeNumber: index + 1, hasFile: owned.includes(index + 1) }));
+  const episodeFiles = (count) => Array.from({ length: count }, (_, index) => `Show.S01/Show.S01E0${index + 1}.1080p.mkv`);
+
+  // One in-memory database with one live, incomplete torrent; rTorrent answers from `files` and records every call.
+  const setup = ({ paths, episodes, grab, versions, choice, files, database: shared, torrent = hash }) => {
+    const database = shared ?? new DatabaseSync(':memory:');
+    if (shared === undefined) migrateDatabase(database, applicationMigrations);
+    database.prepare(`INSERT INTO torrents VALUES (?, 'Show.S01', 10, 1, 0, 0, 1, 1, 1, 0, '', 0, 0, 0, 0, 'tracker.test', 1, 1, NULL, 0, '/downloads')`).run(torrent);
+    paths.forEach((path, index) => database.prepare('INSERT INTO torrent_files (hash, "index", path, size_bytes) VALUES (?, ?, ?, 1)').run(torrent, index, path));
+    if (grab !== undefined) {
+      database.prepare(`INSERT INTO torrent_grabs (hash, service, series_id, episode_ids, release_title, indexer, grabbed_at, by_hand)
+        VALUES (?, 'sonarr', 7, ?, 'Show.S01', 'Tracker', 1, ?)`).run(torrent, JSON.stringify(grab.episodeIds), grab.byHand ? 1 : 0);
+    }
+    for (const episodeId of versions ?? []) {
+      database.prepare(`INSERT INTO second_versions (service, series_id, episode_id, release_title, guid, indexer, quality, hash, state, created_at, updated_at)
+        VALUES ('sonarr', 7, ?, 'Show.S01', 'guid', 'Tracker', 'WEBDL-1080p', ?, 'downloading', 1, 1)`).run(episodeId, torrent.toLowerCase());
+    }
+    if (choice !== undefined) setPreference(database, 'downloadOrder.7', choice);
+    const state = files ?? paths.map(() => ({ completed: 0, size: 10, priority: 1 }));
+    const calls = [];
+    const broken = { on: false };
+    const rtorrent = {
+      call: async (method, params) => {
+        calls.push([method, params]);
+        if (method === 'f.multicall') return state.map((file) => [file.completed, file.size, file.priority]);
+        if (method === 'f.priority.set') {
+          if (broken.on) throw new Error('rTorrent did not answer.');
+          state[Number(params[0].split(':f')[1])].priority = params[1];
+          return 0;
+        }
+        if (method === 'd.update_priorities') return 0;
+        return assert.fail(`unexpected ${method}`);
+      },
+    };
+    let episodeReads = 0;
+    const arr = { sonarr: { episodes: async () => { episodeReads += 1; return { kind: 'ok', value: episodes }; } } };
+    const events = createEventHub();
+    const published = [];
+    events.subscribe((event) => { if (event.type === 'download-order') published.push(event.data); });
+    const order = createDownloadOrder({ database, rtorrent, arr, events, now: () => 1_000 });
+    return {
+      database, order, published, state, broken,
+      writes: () => calls.filter(([method]) => method !== 'f.multicall'),
+      episodeReads: () => episodeReads,
+      priorities: () => state.map((file) => file.priority),
+    };
+  };
+
+  // Raising more or fewer than the first two unfinished matched episodes, or leaving another file above 1, turns this red.
+  await t.test('download order sets the first two unfinished episodes to 2 and every other file to 1', async () => {
+    const paths = [...episodeFiles(6), 'Show.S01/Show.S01.nfo'];
+    const files = paths.map(() => ({ completed: 0, size: 10, priority: 1 }));
+    files[0].completed = 10;
+    files[5].priority = 2;
+    files[6].priority = 2;
+    const inOrder = setup({ paths, episodes: season(6), grab: { episodeIds: [101, 102, 103, 104, 105, 106], byHand: true }, choice: 'order', files });
+    await inOrder.order.check();
+    assert.deepEqual(inOrder.priorities(), [1, 2, 2, 1, 1, 1, 1]);
+    assert.deepEqual(inOrder.writes().at(-1), ['d.update_priorities', [hash]]);
+    assert.equal(inOrder.writes().filter(([method]) => method === 'd.update_priorities').length, 1);
+    assert.deepEqual(inOrder.order.list()[0].first, [2, 3]);
+
+    const allAtOnce = setup({ paths, episodes: season(6), grab: { episodeIds: [101, 102, 103, 104, 105, 106], byHand: true },
+      files: paths.map(() => ({ completed: 0, size: 10, priority: 2 })) });
+    await allAtOnce.order.check();
+    assert.deepEqual(allAtOnce.priorities(), [1, 1, 1, 1, 1, 1, 1]);
+    assert.deepEqual(allAtOnce.order.list()[0].first, []);
+    assert.ok(allAtOnce.order.list()[0].episodes.every((episode) => episode.state === 'even'));
+  });
+
+  // Sending priority 0, raising a file rTorrent holds at 0, or counting it among the two turns this red.
+  await t.test('download order never sends priority 0 and skips a file rTorrent holds at 0', async () => {
+    const paths = episodeFiles(4);
+    const files = paths.map(() => ({ completed: 0, size: 10, priority: 1 }));
+    files[0].priority = 0;
+    const run = setup({ paths, episodes: season(4), grab: { episodeIds: [101, 102, 103, 104], byHand: true }, choice: 'order', files });
+    await run.order.check();
+    assert.deepEqual(run.priorities(), [0, 2, 2, 1]);
+    assert.ok(run.writes().every(([method, params]) => method !== 'f.priority.set' || (params[1] !== 0 && !params[0].endsWith(':f0'))));
+    assert.deepEqual(run.order.list()[0].first, [2, 3]);
+    const allAtOnce = setup({ paths, episodes: season(4), grab: { episodeIds: [101, 102, 103, 104], byHand: true },
+      files: [{ completed: 0, size: 10, priority: 0 }, ...paths.slice(1).map(() => ({ completed: 0, size: 10, priority: 2 }))] });
+    await allAtOnce.order.check();
+    assert.deepEqual(allAtOnce.priorities(), [0, 1, 1, 1]);
+    assert.ok(allAtOnce.writes().every(([method, params]) => method !== 'f.priority.set' || params[1] !== 0));
+  });
+
+  // Not raising the next unfinished episode once a high one finishes, or stopping at the last episode instead of wrapping, turns this red.
+  await t.test('download order raises the next unfinished episode when a high one finishes and wraps to earlier ones', async () => {
+    const run = setup({ paths: episodeFiles(4), episodes: season(4, [1]), versions: [101, 102, 103, 104], choice: 'order' });
+    await run.order.check();
+    assert.deepEqual(run.order.list()[0].first, [2, 3]);
+    assert.deepEqual(run.priorities(), [1, 2, 2, 1]);
+    run.state[1].completed = 10;
+    await run.order.check();
+    assert.deepEqual(run.order.list()[0].first, [3, 4]);
+    assert.deepEqual(run.priorities(), [1, 1, 2, 2]);
+    run.state[2].completed = 10;
+    await run.order.check();
+    assert.deepEqual(run.order.list()[0].first, [4, 1]);
+    assert.deepEqual(run.priorities(), [2, 1, 1, 2]);
+  });
+
+  // Not moving the chosen episode to the front, leaving the pack All at once, or accepting a finished, unmatched or priority-0 episode turns this red.
+  await t.test('download order first moves an episode to the front and refuses finished, unmatched or priority-0 episodes', async () => {
+    const paths = episodeFiles(6);
+    const files = paths.map(() => ({ completed: 0, size: 10, priority: 1 }));
+    files[1].completed = 10;
+    files[5].priority = 0;
+    const run = setup({ paths, episodes: season(7), grab: { episodeIds: [101, 102, 103, 104, 105, 106], byHand: true }, files });
+    await run.order.check();
+    assert.equal(run.order.list()[0].mode, 'all');
+    const moved = await run.order.first(hash, 104);
+    assert.equal(moved.kind, 'ok');
+    assert.deepEqual([moved.pack.mode, moved.pack.first, moved.pack.clicked], ['order', [4, 1], true]);
+    assert.equal(getPreference(run.database, 'downloadOrder.7'), 'order');
+    assert.deepEqual(run.priorities(), [2, 1, 1, 2, 1, 0]);
+    const again = await run.order.first(hash, 105);
+    assert.deepEqual(again.pack.first, [5, 4]);
+    for (const episodeId of [102, 107, 106]) {
+      const refused = await run.order.first(hash, episodeId);
+      assert.equal(refused.kind, 'refused');
+      assert.equal(typeof refused.reason, 'string');
+    }
+    assert.equal((await run.order.first('CD'.repeat(20), 104)).kind, 'not_found');
+  });
+
+  // Starting a Keep pack at an owned episode, or queueing owned episodes before the ones without a file, turns this red.
+  await t.test('download order starts a Keep pack at the first episode without a file and puts owned episodes last', async () => {
+    const run = setup({ paths: episodeFiles(5), episodes: season(5, [1, 2]), versions: [101, 102, 103, 104, 105], choice: 'order' });
+    await run.order.check();
+    const [pack] = run.order.list();
+    assert.deepEqual([pack.version, pack.automatic, pack.startEpisode, pack.first, pack.clicked], ['second', false, 3, [3, 4], false]);
+    assert.deepEqual(pack.episodes.map((episode) => [episode.episodeNumber, episode.owned, episode.state]),
+      [[1, true, 'next'], [2, true, 'later'], [3, false, 'first'], [4, false, 'first'], [5, false, 'next']]);
+    assert.deepEqual(run.priorities(), [1, 1, 2, 2, 1]);
+  });
+
+  // Not saving the show's choice, ignoring it for the show's next pack, or marking an automatic grab as by hand turns this red.
+  await t.test('download order remembers the show\'s choice for its next pack and marks automatic grabs', async () => {
+    const run = setup({ paths: episodeFiles(3), episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: false } });
+    await run.order.check();
+    let [pack] = run.order.list();
+    assert.deepEqual([pack.mode, pack.automatic, pack.version, pack.startEpisode], ['all', true, 'tracked', 1]);
+    assert.deepEqual(run.order.choice(7), { choice: 'all', remembered: false });
+    pack = await run.order.setMode(hash, 'order');
+    assert.deepEqual([pack.mode, pack.first], ['order', [1, 2]]);
+    assert.deepEqual(run.order.choice(7), { choice: 'order', remembered: true });
+    const other = 'CD'.repeat(20);
+    const next = setup({ paths: episodeFiles(3), episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: true }, database: run.database, torrent: other });
+    await next.order.check();
+    const later = next.order.list().find((item) => item.hash === other);
+    assert.deepEqual([later.mode, later.automatic], ['order', false]);
+    run.order.setChoice(8, 'order');
+    assert.deepEqual(run.order.choice(8), { choice: 'order', remembered: true });
+  });
+
+  // Raising a file with no SxxEyy name, or adopting a torrent with fewer than two matched video files (or retrying it), turns this red.
+  await t.test('download order leaves unmatched files at 1 and skips a torrent with fewer than two matched videos', async () => {
+    const paths = [...episodeFiles(3), 'Show.S01/Bonus.Feature.mkv'];
+    const files = paths.map(() => ({ completed: 0, size: 10, priority: 1 }));
+    files[3].priority = 2;
+    const run = setup({ paths, episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: true }, choice: 'order', files });
+    await run.order.check();
+    assert.deepEqual(run.priorities(), [2, 2, 1, 1]);
+
+    const single = setup({ paths: ['Show.S01/Show.S01E01.mkv', 'Show.S01/Sample/Show.S01E02.sample.mkv', 'Show.S01/Show.S01E03.nfo'],
+      episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: true }, choice: 'order' });
+    await single.order.check();
+    await single.order.check();
+    assert.deepEqual(single.order.list(), []);
+    assert.equal(single.episodeReads(), 1);
+    assert.deepEqual(single.writes(), []);
+    assert.deepEqual(single.published, []);
+  });
+
+  // Writing or publishing on a check that changed nothing, or not publishing null when the torrent completes, turns this red.
+  await t.test('download order sends no write and publishes nothing when a check changes nothing', async () => {
+    const run = setup({ paths: episodeFiles(4), episodes: season(4), grab: { episodeIds: [101, 102, 103, 104], byHand: true }, choice: 'order' });
+    await run.order.check();
+    assert.equal(run.published.length, 1);
+    assert.deepEqual(run.published[0].pack.first, [1, 2]);
+    const writes = run.writes().length;
+    await run.order.check();
+    assert.equal(run.writes().length, writes);
+    assert.equal(run.published.length, 1);
+    run.database.prepare('UPDATE torrents SET complete = 1 WHERE hash = ?').run(hash);
+    await run.order.check();
+    assert.deepEqual(run.published.at(-1), { hash, pack: null });
+    assert.deepEqual(run.order.list(), []);
+  });
+
+  // Adopting, raising or listing a torrent the stall fix replaced, or not publishing null for it exactly once, turns this red.
+  await t.test('download order leaves alone a torrent the stall fix replaced', async () => {
+    const given = { paths: episodeFiles(4), episodes: season(4), grab: { episodeIds: [101, 102, 103, 104], byHand: true }, choice: 'order' };
+    const replace = (run) => run.database.prepare('INSERT INTO stall_watch (hash, replaced_at) VALUES (?, 2)').run(hash);
+    const before = setup(given);
+    replace(before);
+    await before.order.check();
+    assert.deepEqual([before.order.list(), before.writes(), before.published], [[], [], []]);
+
+    const after = setup(given);
+    await after.order.check();
+    assert.equal(after.published.length, 1);
+    const writes = after.writes().length;
+    replace(after);
+    after.state[0].completed = 10;
+    await after.order.check();
+    await after.order.check();
+    assert.deepEqual(after.order.list(), []);
+    assert.equal(after.writes().length, writes);
+    assert.deepEqual(after.published.slice(1), [{ hash, pack: null }]);
+    assert.equal(await after.order.setMode(hash, 'all'), undefined);
+    assert.equal((await after.order.first(hash, 103)).kind, 'not_found');
+  });
+
+  // Listing two live packs of one season, or keeping the older one, turns this red.
+  await t.test('download order lists only the newest pack of a season', async () => {
+    const run = setup({ paths: episodeFiles(3), episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: true } });
+    await run.order.check();
+    const other = 'CD'.repeat(20);
+    const next = setup({ paths: episodeFiles(3), episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: true }, database: run.database, torrent: other });
+    await next.order.check();
+    run.database.prepare('UPDATE download_orders SET created_at = 2000 WHERE hash = ?').run(other);
+    assert.deepEqual(run.order.list().map((pack) => pack.hash), [other]);
+    run.database.prepare('UPDATE download_orders SET created_at = 3000 WHERE hash = ?').run(hash);
+    assert.deepEqual(run.order.list().map((pack) => pack.hash), [hash]);
+  });
+
+  // Publishing the older pack of a season after a newer one arrives (beyond one null), or letting it be changed, turns this red.
+  await t.test('download order hides an older pack of a season everywhere, not only in the list', async () => {
+    const run = setup({ paths: episodeFiles(3), episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: true }, choice: 'order' });
+    await run.order.check();
+    assert.deepEqual(run.published.map((event) => event.hash), [hash]);
+    const other = 'CD'.repeat(20);
+    setup({ paths: episodeFiles(3), episodes: season(3), grab: { episodeIds: [101, 102, 103], byHand: true }, database: run.database, torrent: other });
+    run.database.prepare('UPDATE download_orders SET created_at = 0 WHERE hash = ?').run(hash);
+    await run.order.check();
+    assert.deepEqual(run.published.filter((event) => event.hash === hash).slice(1), [{ hash, pack: null }]);
+    run.state[0].completed = 5;
+    await run.order.check();
+    run.order.changed(hash);
+    assert.deepEqual(run.published.filter((event) => event.hash === hash).slice(1), [{ hash, pack: null }]);
+    assert.deepEqual(run.order.list().map((pack) => pack.hash), [other]);
+    assert.equal(await run.order.setMode(hash, 'all'), undefined);
+    assert.equal((await run.order.first(hash, 102)).kind, 'not_found');
+  });
+
+  // Dropping a Keep pack because the stall fix replaced its torrent (that rule is only for the owner's tracked downloads) turns this red.
+  await t.test('download order keeps a Keep pack whose torrent the stall fix replaced', async () => {
+    const run = setup({ paths: episodeFiles(3), episodes: season(3), versions: [101, 102, 103], choice: 'order' });
+    run.database.prepare('INSERT INTO stall_watch (hash, replaced_at) VALUES (?, 2)').run(hash);
+    await run.order.check();
+    assert.deepEqual(run.order.list().map((pack) => [pack.hash, pack.version]), [[hash, 'second']]);
+    assert.deepEqual(run.priorities(), [2, 2, 1]);
+    assert.equal((await run.order.setMode(hash, 'all')).mode, 'all');
+  });
+
+  // Keeping the new mode or order, saving the show's choice or publishing after rTorrent failed to take the priorities turns this red.
+  await t.test('download order puts the mode and order back when rTorrent fails', async () => {
+    const run = setup({ paths: episodeFiles(4), episodes: season(4), grab: { episodeIds: [101, 102, 103, 104], byHand: true } });
+    await run.order.check();
+    const published = run.published.length;
+    run.broken.on = true;
+    await assert.rejects(run.order.setMode(hash, 'order'));
+    await assert.rejects(run.order.first(hash, 104));
+    assert.deepEqual([run.order.list()[0].mode, run.order.list()[0].first], ['all', []]);
+    assert.deepEqual(run.order.choice(7), { choice: 'all', remembered: false });
+    assert.equal(run.published.length, published);
+    run.broken.on = false;
+    await run.order.setMode(hash, 'order');
+    const ordered = run.published.length;
+    run.broken.on = true;
+    await assert.rejects(run.order.first(hash, 104));
+    const [pack] = run.order.list();
+    assert.deepEqual([pack.mode, pack.first, pack.clicked], ['order', [1, 2], false]);
+    assert.equal(run.published.length, ordered);
+  });
+
+  // Dropping either table from the download order migration, or keying files without the episode, turns this red.
+  await t.test('download order migration creates both tables', async () => {
+    const index = applicationMigrations.findIndex((migration) => migration.includes('CREATE TABLE download_orders'));
+    assert.ok(index > 0);
+    const tables = (database) => database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'download_order%' ORDER BY name")
+      .all().map((row) => row.name);
+    const database = new DatabaseSync(':memory:');
+    migrateDatabase(database, applicationMigrations.slice(0, index));
+    assert.deepEqual(tables(database), []);
+    migrateDatabase(database, applicationMigrations);
+    assert.deepEqual(tables(database), ['download_order_files', 'download_orders']);
+    database.prepare(`INSERT INTO download_order_files (hash, file_index, episode_id, episode_number, owned, completed_chunks, size_chunks)
+      VALUES ('A', 0, 1, 1, 0, 0, 1), ('A', 0, 2, 2, 0, 0, 1)`).run();
+    database.close();
+  });
+});
+
+test('early import: a finished episode of a season pack still downloading is imported on its own', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { createEventHub } = await import(eventsModuleUrl);
+  const { setPreference } = await import(preferencesModuleUrl);
+  const { setSetting } = await import(settingsModuleUrl);
+  const { createProblems } = await import(problemsModuleUrl);
+  const { createDownloadOrder } = await import(downloadOrderModuleUrl);
+  const { createEarlyImport } = await import(earlyImportModuleUrl);
+  const { createGrabTracker, findGrab } = await import(torrentGrabsModuleUrl);
+  const { createVersionImport } = await import(versionImportModuleUrl);
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'media-manager-2-early-import-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const hash = 'EE'.repeat(20);
+  const paths = ['Show.S01/Show.S01E01.1080p.mkv', 'Show.S01/Show.S01E02.1080p.mkv', 'Show.S01/Show.S01E03.1080p.mkv'];
+  let count = 0;
+
+  // A live, incomplete three-episode pack whose first file rTorrent reports finished, adopted by the download order;
+  // `version: 'second'` makes it a Keep pack with a versions folder, otherwise it is a grab Sonarr tracks.
+  const setup = async ({ on = true, version = 'tracked', extra = [] } = {}) => {
+    count += 1;
+    const all = [...paths, ...extra];
+    const database = openDatabase(join(root, `db-${count}`, 'media-manager.sqlite'));
+    t.after(() => database.close());
+    const directory = join(root, `downloads-${count}`);
+    for (const path of all) {
+      await mkdir(dirname(join(directory, path)), { recursive: true });
+      await writeFile(join(directory, path), path);
+    }
+    database.prepare(`INSERT INTO torrents VALUES (?, 'Show.S01', 10, 1, 0, 0, 1, 1, 1, 0, '', 0, 0, 0, 0, 'tracker.test', 1, 1, NULL, 0, ?)`).run(hash, directory);
+    all.forEach((path, index) => database.prepare('INSERT INTO torrent_files (hash, "index", path, size_bytes) VALUES (?, ?, ?, 1)').run(hash, index, path));
+    const { fake, ...arr } = connectArr(database);
+    fake.sonarr.state.series = [seriesRecord({ id: 7, title: 'Show' })];
+    fake.sonarr.state.episodes = [1, 2, 3].map((number) => episodeRecord({ id: 100 + number, seriesId: 7, seasonNumber: 1, episodeNumber: number }));
+    if (version === 'tracked') {
+      database.prepare(`INSERT INTO torrent_grabs (hash, service, series_id, episode_ids, release_title, indexer, grabbed_at, by_hand)
+        VALUES (?, 'sonarr', 7, '[101,102,103]', 'Show.S01', 'Tracker', 1, 1)`).run(hash);
+    } else {
+      const versions = join(root, `versions-${count}`);
+      await mkdir(versions, { recursive: true });
+      setSetting(database, 'hostPaths', 'versions.sonarr', versions);
+      for (const episodeId of [101, 102, 103]) {
+        database.prepare(`INSERT INTO second_versions (service, series_id, episode_id, release_title, guid, indexer, quality, hash, state, created_at, updated_at)
+          VALUES ('sonarr', 7, ?, 'Show.S01.1080p.WEB-DL-GRP', 'guid', 'Tracker', 'WEBDL-1080p', ?, 'downloading', 1, 1)`).run(episodeId, hash);
+      }
+    }
+    if (on) setPreference(database, 'earlyImport', 'on');
+    const files = all.map(() => ({ completed: 0, size: 10, priority: 1 }));
+    files[0].completed = 10;
+    const rtorrent = {
+      call: async (method, params) => {
+        if (method === 'f.multicall' && params[2] === 'f.path=') return all.map((path) => [path]);
+        if (method === 'f.multicall') return files.map((file) => [file.completed, file.size, file.priority]);
+        if (method === 'd.directory') return directory;
+        if (method === 'f.priority.set') {
+          files[Number(params[0].split(':f')[1])].priority = params[1];
+          return 0;
+        }
+        if (method === 'd.update_priorities') return 0;
+        return assert.fail(`unexpected ${method}`);
+      },
+    };
+    const downloadOrder = createDownloadOrder({ database, rtorrent, arr, events: createEventHub(), now: () => 1_000 });
+    const early = createEarlyImport({ database, rtorrent, arr, downloadOrder, now: () => 1_000 });
+    await downloadOrder.check();
+    assert.equal(downloadOrder.list().length, 1);
+    return { database, fake, arr, files, directory, rtorrent, downloadOrder, early };
+  };
+  const firstState = (run) => run.downloadOrder.list()[0].episodes[0].state;
+
+  // Sending a command while the earlyImport preference is not on turns this red.
+  await t.test('early import sends nothing while the switch is unset', async () => {
+    const run = await setup({ on: false });
+    await run.early.check();
+    assert.deepEqual(run.fake.sonarr.state.commands, []);
+  });
+
+  // Sending a folder, another import mode, no hash, skipping the hardlink check first, or sending twice turns this red.
+  await t.test('early import sends one DownloadedEpisodesScan for a finished file after the hardlink check, once', async () => {
+    const run = await setup();
+    await run.early.check();
+    assert.deepEqual(run.fake.sonarr.state.commands,
+      [{ name: 'DownloadedEpisodesScan', path: join(run.directory, paths[0]), downloadClientId: hash, importMode: 'copy' }]);
+    assert.deepEqual(run.fake.sonarr.requests.slice(-2).map((request) => `${request.method} ${request.path}`),
+      ['GET /api/v3/config/mediamanagement', 'POST /api/v3/command']);
+    assert.equal(firstState(run), 'adding');
+    await run.early.check();
+    assert.equal(run.fake.sonarr.state.commands.length, 1);
+  });
+
+  // Trusting the stored chunk counts without reading rTorrent again just before sending turns this red.
+  await t.test('early import sends nothing when the fresh read says the file is not finished', async () => {
+    const run = await setup();
+    run.files[0].completed = 9;
+    await run.early.check();
+    assert.deepEqual(run.fake.sonarr.state.commands, []);
+  });
+
+  // Importing while Sonarr copies without hardlinks, or recording the file as sent after a refusal, turns this red.
+  await t.test('early import sends nothing while Sonarr has hardlinks off and tries again later', async () => {
+    const run = await setup();
+    run.fake.sonarr.state.copyUsingHardlinks = false;
+    await run.early.check();
+    assert.deepEqual(run.fake.sonarr.state.commands, []);
+    assert.equal(firstState(run), 'downloaded');
+    run.fake.sonarr.state.copyUsingHardlinks = true;
+    await run.early.check();
+    assert.equal(run.fake.sonarr.state.commands.length, 1);
+  });
+
+  // Marking the whole grab imported when one episode of a pack still downloading imports, or never marking it once the
+  // torrent completes, turns this red, for the webhook and for the history read alike.
+  await t.test('early import keeps the grab open until the pack completes, from the webhook and from history', async () => {
+    const run = await setup();
+    const onImport = (...args) => run.early.episodesImported(...args);
+    const tracker = createGrabTracker({ database: run.database, arr: run.arr, events: createEventHub(), onImport });
+    assert.equal(tracker.receiveWebhook('sonarr', { eventType: 'Download', downloadId: hash, episodes: [{ id: 101 }] }), 'ok');
+    await tracker.refresh('sonarr');
+    assert.equal(findGrab(run.database, hash).importedAt, null);
+    assert.equal(firstState(run), 'imported');
+    run.database.prepare('UPDATE torrents SET complete = 1 WHERE hash = ?').run(hash);
+    tracker.receiveWebhook('sonarr', { eventType: 'Download', downloadId: hash, episodes: [{ id: 102 }] });
+    await tracker.refresh('sonarr');
+    assert.notEqual(findGrab(run.database, hash).importedAt, null);
+
+    const history = await setup();
+    const reader = createGrabTracker({ database: history.database, arr: history.arr, events: createEventHub(),
+      now: () => Date.parse('2026-10-08T12:00:00Z'), onImport: (...args) => history.early.episodesImported(...args) });
+    history.fake.sonarr.state.history = [historyRecord({ downloadId: hash, seriesId: 7, episodeId: 101, eventType: 'downloadFolderImported', date: '2026-10-08T11:55:00Z' })];
+    await reader.reconcile();
+    assert.equal(findGrab(history.database, hash).importedAt, null);
+    assert.equal(firstState(history), 'imported');
+    history.database.prepare('UPDATE torrents SET complete = 1 WHERE hash = ?').run(hash);
+    await reader.reconcile();
+    assert.equal(findGrab(history.database, hash).importedAt, Date.parse('2026-10-08T11:55:00Z'));
+  });
+
+  // Leaving the grab open once every episode imported early and the torrent completed (Sonarr sends nothing more), or
+  // closing it while one episode is still waiting, turns this red, with the switch on or off.
+  await t.test('early import marks the grab imported when the pack completes with every episode already imported', async () => {
+    for (const [on, waiting] of [[true, []], [false, []], [true, [103]]]) {
+      const run = await setup({ on, extra: ['Show.S01/Show.S01.Extras.mkv'] });
+      let early;
+      const tracker = createGrabTracker({ database: run.database, arr: run.arr, events: createEventHub(), onImport: (...args) => early.episodesImported(...args) });
+      early = createEarlyImport({ database: run.database, rtorrent: run.rtorrent, arr: run.arr, downloadOrder: run.downloadOrder,
+        markImported: tracker.markImported, now: () => 5_000 });
+      for (const id of [101, 102, 103].filter((episodeId) => !waiting.includes(episodeId))) {
+        tracker.receiveWebhook('sonarr', { eventType: 'Download', downloadId: hash, episodes: [{ id }] });
+      }
+      await tracker.refresh('sonarr');
+      assert.equal(findGrab(run.database, hash).importedAt, null);
+      run.database.prepare('UPDATE torrents SET complete = 1 WHERE hash = ?').run(hash);
+      await early.check();
+      assert.equal(findGrab(run.database, hash).importedAt, waiting.length === 0 ? 5_000 : null, `on ${on}, waiting ${waiting}`);
+    }
+  });
+
+  // Importing from a torrent the stall fix replaced turns this red.
+  await t.test('early import sends nothing for a torrent the stall fix replaced', async () => {
+    const run = await setup();
+    run.database.prepare('INSERT INTO stall_watch (hash, replaced_at) VALUES (?, 2)').run(hash);
+    await run.early.check();
+    assert.deepEqual(run.fake.sonarr.state.commands, []);
+  });
+
+  // Not importing a Keep pack's finished file while the rest downloads, importing its unfinished files, or importing
+  // anything early with the switch off turns this red.
+  await t.test('early import hardlinks a Keep pack\'s finished episode and leaves the rest downloading', async () => {
+    const mediaServer = () => ({ findLibraryFor: async () => { throw new Error('No media server in this test.'); } });
+    const rowStates = (database) => database.prepare('SELECT episode_id, state FROM second_versions ORDER BY episode_id').all()
+      .map((row) => [row.episode_id, row.state]);
+    const keep = await setup({ version: 'second' });
+    const versionImport = createVersionImport({ database: keep.database, rtorrent: keep.rtorrent, arr: keep.arr, mediaServer,
+      problems: createProblems({ database: keep.database, events: createEventHub() }), finishedEpisodes: (h) => keep.early.finishedEpisodes(h) });
+    await versionImport.run();
+    assert.deepEqual(rowStates(keep.database), [[101, 'imported'], [102, 'downloading'], [103, 'downloading']]);
+    const imported = keep.database.prepare('SELECT file_path FROM second_versions WHERE episode_id = 101').get().file_path;
+    assert.equal((await stat(imported)).ino, (await stat(join(keep.directory, paths[0]))).ino);
+
+    const off = await setup({ version: 'second', on: false });
+    const waiting = createVersionImport({ database: off.database, rtorrent: off.rtorrent, arr: off.arr, mediaServer,
+      problems: createProblems({ database: off.database, events: createEventHub() }), finishedEpisodes: (h) => off.early.finishedEpisodes(h) });
+    await waiting.run();
+    assert.deepEqual(rowStates(off.database), [[101, 'downloading'], [102, 'downloading'], [103, 'downloading']]);
+  });
+
+  // Accepting a word other than on or off, or printing anything but the saved switch, turns this red.
+  await t.test('early import switch is shown and set from the command line', async () => {
+    const databasePath = join(root, 'cli', 'media-manager.sqlite');
+    openDatabase(databasePath).close();
+    const cli = (args) => runCli(args, { env: { ...process.env, DB_PATH: databasePath, NODE_NO_WARNINGS: '1' } });
+    assert.equal((await cli(['early-import'])).stdout, 'early import: off\n');
+    assert.equal((await cli(['early-import', 'on'])).stdout, 'early import: on\n');
+    assert.equal((await cli(['early-import'])).stdout, 'early import: on\n');
+    assert.equal((await cli(['early-import', 'off'])).stdout, 'early import: off\n');
+    const wrong = await cli(['early-import', 'maybe']);
+    assert.equal(wrong.code, 1);
+    assert.match(wrong.stderr, /early-import takes on or off\./);
+  });
 });
 
 // Moving the in-flight grab back into PickRelease's own state, so a reopened panel offers Grab for a release still being sent, turns this red.
