@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -106,6 +107,31 @@ fun PosterCard(
             if (watchProgress != null) {
                 ProgressBar(watchProgress, Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
             }
+        }
+    }
+}
+
+/**
+ * The poster at [path], or the [title]'s name on the `muted` card when the title has no poster or it fails to load;
+ * nothing while a poster is still loading. There is no Figma frame for this yet.
+ */
+@Composable
+fun PosterArt(path: String?, title: String, fadeIn: (() -> Boolean)? = null) {
+    var failed by remember(path) { mutableStateOf(false) }
+    // An address ServerImage refuses (say an http:// poster the server passed through) never loads or fails: the name too.
+    val usable = path != null && LocalServerImages.current?.url(path) != null
+    if (usable && !failed) {
+        ServerImage(path, Modifier.fillMaxSize(), onError = { failed = true }, fadeIn = fadeIn)
+    } else {
+        Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+            Text(
+                title,
+                style = TvText.cardTitle,
+                color = Tokens.mutedForeground,
+                textAlign = TextAlign.Center,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

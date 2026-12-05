@@ -99,6 +99,10 @@ fun seasonTabs(seasons: List<Season>): List<SeasonTab> =
 fun initialSeason(tabs: List<SeasonTab>, next: EpisodeDetail?): Int =
     next?.let { episode -> tabs.indexOfFirst { it.seasonNumber == episode.seasonNumber } }?.takeIf { it >= 0 } ?: 0
 
+/** The row Right from the play button goes to; null when the episode it plays is not in the shown season. */
+fun playEpisodeRow(shown: List<EpisodeDetail>, next: EpisodeDetail?): Int? =
+    next?.let { episode -> shown.indexOfFirst { it.id == episode.id } }?.takeIf { it >= 0 }
+
 private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
 
 private fun airDate(text: String?): LocalDate? = text?.let { runCatching { LocalDate.parse(it) }.getOrNull() }

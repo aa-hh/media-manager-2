@@ -71,8 +71,8 @@ import io.github.aahh.mediamanager2.tv.ui.components.CountChip
 import io.github.aahh.mediamanager2.tv.ui.components.LibraryMarkBadge
 import io.github.aahh.mediamanager2.tv.ui.components.OfflineBlock
 import io.github.aahh.mediamanager2.tv.ui.components.PosterGrid
+import io.github.aahh.mediamanager2.tv.ui.components.PosterArt
 import io.github.aahh.mediamanager2.tv.ui.components.PosterTile
-import io.github.aahh.mediamanager2.tv.ui.components.ServerImage
 import io.github.aahh.mediamanager2.tv.ui.components.TvButton
 import io.github.aahh.mediamanager2.tv.ui.components.TvIcons
 import io.github.aahh.mediamanager2.tv.ui.components.TvText
@@ -227,7 +227,7 @@ fun ManageLibraryScreen(library: LibraryApi, downloads: DownloadsFeed?, onNaviga
                                 width = 112.dp,
                                 caption = false,
                             ) {
-                                ServerImage(entry.title.smallPosterUrl ?: entry.title.posterUrl, Modifier.fillMaxSize())
+                                PosterArt(entry.title.smallPosterUrl ?: entry.title.posterUrl, entry.title.title)
                                 entry.mark?.let { LibraryMarkBadge(it, Modifier.align(Alignment.TopEnd).padding(6.dp)) }
                             }
                         }

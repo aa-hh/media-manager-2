@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -201,15 +202,17 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
         }
         if (cards.isNotEmpty()) {
             // Room above and below for the focused card's 1.1× growth and ring, which the row would otherwise clip.
-            CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeSpec(start = 120.dp, end = 48.dp)) {
+            // The row starts at x 104 and is clipped there, as Home's rows are, so cards never pass under the side menu.
+            CompositionLocalProvider(LocalBringIntoViewSpec provides rememberEdgeSpec(start = 16.dp, end = 48.dp)) {
                 LazyRow(
                     state = list,
                     modifier = Modifier
-                        .padding(top = 158.dp)
+                        .padding(start = 104.dp, top = 158.dp)
                         .fillMaxWidth()
+                        .clipToBounds()
                         .onFocusChanged { if (!it.hasFocus) focusedCard = null }
                         .focusRestorer(),
-                    contentPadding = PaddingValues(start = 120.dp, end = 48.dp, top = 12.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 48.dp, top = 12.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     itemsIndexed(cards, key = { _, result -> result.key }) { index, result ->

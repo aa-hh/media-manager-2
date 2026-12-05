@@ -60,6 +60,7 @@ import io.github.aahh.mediamanager2.tv.ui.components.CardActionTarget
 import io.github.aahh.mediamanager2.tv.ui.components.CardMarkDownloading
 import io.github.aahh.mediamanager2.tv.ui.components.CardMarkInLibrary
 import io.github.aahh.mediamanager2.tv.ui.components.CornerTag
+import io.github.aahh.mediamanager2.tv.ui.components.PosterArt
 import io.github.aahh.mediamanager2.tv.ui.components.PosterTile
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImage
 import io.github.aahh.mediamanager2.tv.ui.components.TitleSummary
@@ -246,7 +247,7 @@ internal fun RailCard(
                 downloadingPercent = downloadingPercent,
                 downloadingWord = downloadingWord,
                 caption = caption,
-            ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn) }
+            ) { PosterArt(title.smallPosterUrl ?: title.posterUrl, title.title, fadeIn = fadeIn) }
         }
         is RailItem.Found -> PosterTile(
             title = item.result.title,
@@ -256,7 +257,7 @@ internal fun RailCard(
             width = width,
             caption = caption,
         ) {
-            ServerImage(item.result.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn)
+            PosterArt(item.result.posterUrl, item.result.title, fadeIn = fadeIn)
             val mark = item.mark
             if (mark != null) {
                 val place = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
@@ -284,7 +285,7 @@ internal fun RailCard(
             width = width,
             caption = false,
         ) {
-            ServerImage(item.posterPath, Modifier.fillMaxSize(), fadeIn = fadeIn)
+            PosterArt(item.posterPath, item.name, fadeIn = fadeIn)
             item.tag?.let { CornerTag(it, Modifier.align(Alignment.TopStart).padding(4.dp).graphicsLayer { alpha = open() }) }
         }
     }

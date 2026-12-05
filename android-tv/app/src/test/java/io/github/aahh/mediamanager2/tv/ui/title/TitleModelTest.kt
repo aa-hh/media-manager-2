@@ -110,6 +110,16 @@ class TitleModelTest {
         assertEquals("a season with no tab", 0, initialSeason(tabs, episode(1, 7, 1)))
     }
 
+    // Right from the play button lands on the row of the episode it plays. Returning the row beside the button (any fixed
+    // or neighbouring row) instead of the played episode's own row turns this red.
+    @Test
+    fun rightFromPlayGoesToThePlayedEpisodeRow() {
+        val shown = (1..6).map { episode(it, 1, it) }
+        assertEquals(3, playEpisodeRow(shown, episode(4, 1, 4)))
+        assertNull("an episode of another season", playEpisodeRow(shown, episode(20, 2, 4)))
+        assertNull(playEpisodeRow(shown, null))
+    }
+
     // The facts line under the title drops what the library does not know. Printing an empty part (a dangling " · "),
     // counting Specials as a season, or losing the singular, turns this red.
     @Test
