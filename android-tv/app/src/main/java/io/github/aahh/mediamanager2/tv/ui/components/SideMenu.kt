@@ -119,10 +119,11 @@ fun NavGroupLabel(text: String, modifier: Modifier = Modifier) {
 /**
  * The Downloads item's icon: a 28dp ring around a download arrow, centred on the 24dp icon slot. The arc fills clockwise
  * from the top with [downloads]' overall progress, in `live`, or `status-stalled` with a "!" in place of the arrow while
- * a download is stalled. [color] is the item's icon colour.
+ * a download is stalled or import blocked. [color] is the item's icon colour. When [selected], on the current page's
+ * off-white fill, the ring is drawn in [color], with a stalled arc in the light theme's `destructive`.
  */
 @Composable
-fun DownloadsRing(downloads: MenuDownloads?, color: Color) {
+fun DownloadsRing(downloads: MenuDownloads?, color: Color, selected: Boolean = false) {
     val stalled = downloads?.stalled == true
     val fraction = downloads?.fraction
     Box(Modifier.requiredSize(28.dp), contentAlignment = Alignment.Center) {
@@ -132,7 +133,11 @@ fun DownloadsRing(downloads: MenuDownloads?, color: Color) {
             drawCircle(color.copy(alpha = color.alpha * 0.18f), radius = radius, style = stroke)
             if (fraction != null) {
                 drawArc(
-                    color = if (stalled) Tokens.statusStalled else Tokens.live,
+                    color = when {
+                        selected -> if (stalled) Tokens.destructiveOnLight else color
+                        stalled -> Tokens.statusStalled
+                        else -> Tokens.live
+                    },
                     startAngle = -90f,
                     sweepAngle = 360f * fraction,
                     useCenter = false,
@@ -143,7 +148,7 @@ fun DownloadsRing(downloads: MenuDownloads?, color: Color) {
             }
         }
         if (stalled) {
-            Text("!", style = TvText.number(14), color = Tokens.statusStalled)
+            Text("!", style = TvText.number(14), color = if (selected) color else Tokens.statusStalled)
         } else {
             Icon(TvIcons.Download, contentDescription = null, modifier = Modifier.size(9.3333.dp), tint = color)
         }
@@ -189,6 +194,7 @@ private fun SideMenuPreviewColumn(expanded: Boolean, focusCurrent: Boolean) {
         NavItem("Calendar", { DateTile(17, it) }, selected = false, expanded = expanded, onClick = {})
         NavItem("Downloads", { DownloadsRing(MenuDownloads(0.4f, false), it) }, selected = false, expanded = expanded, onClick = {})
         NavItem("Downloads", { DownloadsRing(MenuDownloads(0.4f, true), it) }, selected = false, expanded = expanded, onClick = {})
+        NavItem("Downloads", { DownloadsRing(MenuDownloads(0.4f, true), it, selected = true) }, selected = true, expanded = expanded, onClick = {})
     }
 }
 

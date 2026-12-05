@@ -26,6 +26,7 @@ data class Torrent(
     val trackerHost: String? = null,
     val seedingSeconds: Long = 0,
     val goneAt: Long? = null,
+    val finishedAtSeconds: Long = 0,
 )
 
 @Serializable
@@ -66,9 +67,21 @@ data class Grab(
 @Serializable
 data class ProblemSubject(val type: String, val service: String? = null, val id: String)
 
+@Serializable
+data class ProblemStep(val at: Long = 0, val kind: String = "", val text: String = "")
+
 /** `state` is `handling`, `needs_you` or `resolved`. */
 @Serializable
-data class Problem(val id: Long, val kind: String, val subject: ProblemSubject, val hash: String? = null, val state: String, val summary: String = "")
+data class Problem(
+    val id: Long,
+    val kind: String,
+    val subject: ProblemSubject,
+    val hash: String? = null,
+    val state: String,
+    val summary: String = "",
+    val openedAt: Long = 0,
+    val steps: List<ProblemStep> = emptyList(),
+)
 
 /** `GET /api/downloads`. */
 @Serializable
@@ -96,7 +109,10 @@ sealed interface LiveEvent {
 /** `tone` is `normal` or `risk`. */
 data class Status(val word: String, val tone: String, val detail: String)
 
-/** One download, as the web's Downloads row: [progress] is null while the release is not in rTorrent yet. */
+/**
+ * One download, as the web's Downloads row: [progress] is null while the release is not in rTorrent yet. [complete] is
+ * true for a torrent rTorrent has finished.
+ */
 data class Row(
     val key: String,
     val label: String,
@@ -107,6 +123,7 @@ data class Row(
     val queueItem: QueueItem?,
     val downRate: Long,
     val downloading: Boolean,
+    val complete: Boolean,
 )
 
 /** What a title page shows for an episode or film: the row's status word and tone, its percent and speed. */
@@ -238,6 +255,7 @@ fun buildRows(snapshot: Snapshot): List<Row> {
             queueItem = items.firstOrNull(),
             downRate = torrent.downRate,
             downloading = !torrent.complete && torrent.started,
+            complete = torrent.complete,
         )
     }
     for (items in queueWithoutTorrent) {
@@ -258,6 +276,7 @@ fun buildRows(snapshot: Snapshot): List<Row> {
             queueItem = item,
             downRate = 0,
             downloading = false,
+            complete = false,
         )
     }
     for (problem in unclaimed.keys) {
@@ -277,6 +296,7 @@ fun buildRows(snapshot: Snapshot): List<Row> {
             queueItem = null,
             downRate = 0,
             downloading = false,
+            complete = false,
         )
     }
     return rows
@@ -332,12 +352,28 @@ fun subjectProgress(snapshot: Snapshot, rows: List<Row>): Map<String, SubjectPro
     return result
 }
 
-// The web has no such figure, so this is not part of the port: the side menu's ring and its stalled mark.
+// The web has no such figure, so this is not part of the port: the side menu's ring and its mark, which covers stalled
+// and import-blocked downloads.
 data class MenuDownloads(val fraction: Float?, val stalled: Boolean)
+
+/**
+ * Whether a row needs the owner: any risk but waiting for peers. A finished torrent that Sonarr and Radarr no longer list
+ * is fine whatever its tracker says, as the server never calls a finished torrent stalled. A row of its own for a problem
+ * counts only for a stalled problem about a download this app grabbed ([grabHashes]).
+ */
+fun needsAttention(row: Row, grabHashes: Set<String>): Boolean {
+    if (row.key.startsWith("problem:")) {
+        val problem = row.problems.singleOrNull() ?: return false
+        return problem.kind == "stalled" && problem.hash != null && problem.hash in grabHashes
+    }
+    return row.status.tone == "risk" && row.status.word != "waiting for peers" &&
+        !(row.status.word == "error" && row.complete && row.queueItem == null)
+}
 
 fun menuDownloads(snapshot: Snapshot): MenuDownloads {
     val downloading = snapshot.torrents.filter { it.goneAt == null && !it.complete && it.started }
     val size = downloading.sumOf { it.sizeBytes }
     val fraction = if (size > 0) (downloading.sumOf { it.completedBytes }.toDouble() / size).toFloat().coerceIn(0f, 1f) else null
-    return MenuDownloads(fraction, buildRows(snapshot).any { it.status.word == "stalled" })
+    val grabHashes = snapshot.grabs.map { it.hash }.toSet()
+    return MenuDownloads(fraction, buildRows(snapshot).any { needsAttention(it, grabHashes) })
 }
