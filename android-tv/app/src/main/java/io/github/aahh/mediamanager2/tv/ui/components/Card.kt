@@ -1,5 +1,6 @@
 // v2/TV/Card/Poster — https://www.figma.com/design/LOntH5HQXfvTnfapJoyoqZ/media-manager-2----Android-tv----screens?node-id=53-4359
 //   (focused: https://www.figma.com/design/LOntH5HQXfvTnfapJoyoqZ/media-manager-2----Android-tv----screens?node-id=53-4361)
+// v2/TV/Card/Poster with printed title — https://www.figma.com/design/LOntH5HQXfvTnfapJoyoqZ/?node-id=137-14643
 // v2/TV/Card/Title — https://www.figma.com/design/LOntH5HQXfvTnfapJoyoqZ/media-manager-2----Android-tv----screens?node-id=53-4360
 // v2/TV/Card/Actions — https://www.figma.com/design/LOntH5HQXfvTnfapJoyoqZ/media-manager-2----Android-tv----screens?node-id=56-5541
 package io.github.aahh.mediamanager2.tv.ui.components
@@ -31,8 +32,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
@@ -52,7 +55,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * A 2:3 poster card, [width] wide (104 in rails, 127 in the library grids). Focus grows it 1.1× from its centre with the
+ * A 2:3 poster card, [width] wide (112 on Home, 104 in Discover's rows, 127 in the library grids). Focus grows it 1.1× from its centre with the
  * 3dp `ring` just outside its edge, over the gap, so its neighbours and its title never move; rows and grids leave room
  * for that growth (5% of the card on each side). Holding OK runs [onLongClick] (tv-material `Card`).
  *
@@ -69,6 +72,7 @@ fun PosterCard(
     unwatched: Int = 0,
     watchProgress: Float? = null,
     downloadingPercent: Int? = null,
+    downloadingWord: String = "Downloading",
     poster: @Composable BoxScope.() -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -93,7 +97,7 @@ fun PosterCard(
         Box(Modifier.fillMaxSize()) {
             poster()
             if (downloadingPercent != null) {
-                DownloadingTag(downloadingPercent, Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 8.dp))
+                DownloadingTag(downloadingPercent, Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 8.dp), downloadingWord)
             }
             if (played) {
                 WatchMarkPlayed(Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -103,6 +107,31 @@ fun PosterCard(
             if (watchProgress != null) {
                 ProgressBar(watchProgress, Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
             }
+        }
+    }
+}
+
+/**
+ * The poster at [path], or the [title]'s name on the `muted` card when the title has no poster or it fails to load;
+ * nothing while a poster is still loading. There is no Figma frame for this yet.
+ */
+@Composable
+fun PosterArt(path: String?, title: String, fadeIn: (() -> Boolean)? = null) {
+    var failed by remember(path) { mutableStateOf(false) }
+    // An address ServerImage refuses (say an http:// poster the server passed through) never loads or fails: the name too.
+    val usable = path != null && LocalServerImages.current?.url(path) != null
+    if (usable && !failed) {
+        ServerImage(path, Modifier.fillMaxSize(), onError = { failed = true }, fadeIn = fadeIn)
+    } else {
+        Box(Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
+            Text(
+                title,
+                style = TvText.cardTitle,
+                color = Tokens.mutedForeground,
+                textAlign = TextAlign.Center,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -133,8 +162,9 @@ data class CardActionTarget(
 enum class CardAction { MarkWatched, MarkUnwatched, Monitor, StopMonitoring, RemoveFromContinueWatching }
 
 /**
- * A poster card with its title under it, 12 below. With an [actionTarget], holding OK opens the hold-OK action list
- * beside the card; [onActionDone] gets the action once the server has done it, so the page can reload the title.
+ * A poster card with its title under it, 12 below; with [caption] false nothing is drawn under it (Home's cards, 112
+ * wide, where the poster carries the name). With an [actionTarget], holding OK opens the hold-OK action list beside the
+ * card; [onActionDone] gets the action once the server has done it, so the page can reload the title.
  */
 @Composable
 fun PosterTile(
@@ -150,27 +180,35 @@ fun PosterTile(
     unwatched: Int = 0,
     watchProgress: Float? = null,
     downloadingPercent: Int? = null,
+    downloadingWord: String = "Downloading",
+    caption: Boolean = true,
     poster: @Composable BoxScope.() -> Unit = {},
 ) {
     var actionsOpen by remember { mutableStateOf(false) }
-    var bounds by remember { mutableStateOf<Rect?>(null) }
+    // The card's latest layout, kept outside snapshot state so a placement (every row slide) recomposes nothing; its
+    // window bounds are worked out only when the hold-OK list opens.
+    val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Column(modifier.width(width)) {
         PosterCard(
             onClick = onClick,
-            modifier = Modifier.onGloballyPositioned { bounds = it.boundsInWindow() },
+            modifier = Modifier.onGloballyPositioned { placed[0] = it },
             width = width,
             onLongClick = if (actionTarget != null && library != null) ({ actionsOpen = true }) else null,
             played = played,
             unwatched = unwatched,
             watchProgress = watchProgress,
             downloadingPercent = downloadingPercent,
+            downloadingWord = downloadingWord,
             poster = poster,
         )
-        Spacer(Modifier.height(12.dp))
-        CardTitle(title, subtitle)
+        if (caption) {
+            Spacer(Modifier.height(12.dp))
+            CardTitle(title, subtitle)
+        }
     }
     if (actionsOpen && actionTarget != null && library != null) {
-        CardActionList(actionTarget, library, anchor = bounds, onDismiss = { actionsOpen = false }, onDone = {
+        val anchor = remember { placed[0]?.boundsInWindow() }
+        CardActionList(actionTarget, library, anchor = anchor, onDismiss = { actionsOpen = false }, onDone = {
             actionsOpen = false
             onActionDone(it)
         })
@@ -279,6 +317,7 @@ private fun PosterCardPreview() = AppTheme {
             watchProgress = 0.6f,
         )
         PosterTile("Iron Valley", "TV · 2023", onClick = {}, downloadingPercent = 64)
+        PosterTile("Night Harbour", null, onClick = {}, width = 112.dp, caption = false)
     }
 }
 

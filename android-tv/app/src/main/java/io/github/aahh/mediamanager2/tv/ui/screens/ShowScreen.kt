@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -22,9 +23,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import io.github.aahh.mediamanager2.tv.api.ApiResult
@@ -52,6 +59,7 @@ import io.github.aahh.mediamanager2.tv.ui.title.episodeStatus
 import io.github.aahh.mediamanager2.tv.ui.title.episodeWatchProgress
 import io.github.aahh.mediamanager2.tv.ui.title.initialSeason
 import io.github.aahh.mediamanager2.tv.ui.title.nextEpisode
+import io.github.aahh.mediamanager2.tv.ui.title.playEpisodeRow
 import io.github.aahh.mediamanager2.tv.ui.title.playableEpisode
 import io.github.aahh.mediamanager2.tv.ui.title.playerRouteFor
 import io.github.aahh.mediamanager2.tv.ui.title.seasonTabs
@@ -60,11 +68,13 @@ import io.github.aahh.mediamanager2.tv.ui.title.showFacts
 import io.github.aahh.mediamanager2.tv.ui.title.stoppedPartway
 import io.github.aahh.mediamanager2.tv.ui.title.titleWatched
 import java.time.LocalDate
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
  * A show's title page: details, Play or Resume, Mark as watched and Monitor on the left; season tabs and the episode list
  * on the right, with live download progress per episode. OK on an episode Plex can play plays it.
+ * Right from the play button goes to the episode it plays, scrolled into view when needed.
  * FINAL frames: T03a B2, B3 (downloading).
  */
 @Composable
@@ -117,6 +127,8 @@ fun ShowScreen(seriesId: Int, library: LibraryApi, downloads: DownloadsFeed?, on
     val episodes = shown.episodes.filter { it.seasonNumber == season }.sortedBy { it.episodeNumber }
     val today = LocalDate.now()
     val playFocus = remember { FocusRequester() }
+    val episodeList = rememberLazyListState()
+    val playedRowFocus = remember { FocusRequester() }
     val outlineFocus = remember { FocusRequester() }
 
     fun runAction(action: String, error: String, call: suspend () -> ApiResult<Unit?>) {
@@ -147,7 +159,21 @@ fun ShowScreen(seriesId: Int, library: LibraryApi, downloads: DownloadsFeed?, on
                         TvButton(
                             playLine.label,
                             onClick = { onNavigate(playerRouteFor("sonarr", seriesId, nextPlayable.ratingKey, playLine.resume)) },
-                            modifier = Modifier.focusRequester(playFocus),
+                            modifier = Modifier
+                                .focusRequester(playFocus)
+                                .onPreviewKeyEvent { event ->
+                                    val row = if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) playEpisodeRow(episodes, next) else null
+                                    if (row == null) {
+                                        false
+                                    } else {
+                                        scope.launch {
+                                            if (episodeList.layoutInfo.visibleItemsInfo.none { it.key == next?.id }) episodeList.scrollToItem(row)
+                                            snapshotFlow { episodeList.layoutInfo.visibleItemsInfo.any { it.key == next?.id } }.first { it }
+                                            runCatching { playedRowFocus.requestFocus() }
+                                        }
+                                        true
+                                    }
+                                },
                             icon = TvIcons.PlayArrow,
                         )
                     }
@@ -177,10 +203,11 @@ fun ShowScreen(seriesId: Int, library: LibraryApi, downloads: DownloadsFeed?, on
             Column(Modifier.padding(start = 32.dp, top = 34.dp).width(520.dp)) {
                 TabRow(tabs.map { it.label }, selectedSeason, onSelect = { selectedSeason = it })
                 Spacer(Modifier.height(15.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyColumn(state = episodeList, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(episodes, key = { it.id }) { episode ->
                         val playable = playableEpisode(episode, shown.watch)
                         EpisodeRow(
+                            modifier = if (episode.id == next?.id) Modifier.focusRequester(playedRowFocus) else Modifier,
                             title = "${episode.episodeNumber}. ${episode.title}",
                             line = episodeLine(episode),
                             status = episodeStatus(episode, playable, progress["episode:${episode.id}"], today),

@@ -62,6 +62,7 @@ object TvIcons {
                 "9.81L18 6L14.19 14.19Z",
         )
     }
+    val Info by lazy { icon("info", "M11 17h2v-6h-2v6zm1-15C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zM11 9h2V7h-2v2z") }
     val PlaylistPlay by lazy { icon("playlist_play", "M3 10H14V12H3V10ZM3 6H14V8H3V6ZM3 14H10V16H3V14ZM16 13V21L22 17L16 13Z") }
     val Settings by lazy {
         icon(
@@ -92,6 +93,22 @@ object TvIcons {
                         "M0 4 L2 4 L2 18 L16 18 L16 20 L2 20 C0.9 20 0 19.1 0 18 Z M18 14 L6 14 L6 2 L18 2 Z M10 12.5 L10 3.5 L16 8 Z",
                 ),
                 pathFillType = PathFillType.EvenOdd,
+                fill = SolidColor(Color.White),
+            )
+            .clearGroup()
+            .build()
+    }
+    val CloudOff by lazy {
+        ImageVector.Builder(name = "cloud_off", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 960f, viewportHeight = 960f)
+            .addGroup(translationY = 960f)
+            .addPath(
+                pathData = addPathNodes(
+                    "M260-160q-92 0-156-64T40-380q0-77 47.5-137T210-594q3-8 6-15.5t6-16.5L84-764q-11-11-11-28t11-28q11-11 28-11t28 11l680 " +
+                        "680q11 11 11.5 27.5T820-84q-11 11-27.5 11.5T764-83l-78-77H260Zm0-80h346L284-562q-2 11-3 21t-1 21h-20q-58 0-99 " +
+                        "41t-41 99q0 58 41 99t99 41Zm185-161Zm419 191-58-56q17-14 25.5-32.5T840-340q0-42-29-71t-71-29h-60v-80q0-83-58.5-141.5T480-720q-27 " +
+                        "0-52 6.5T380-693l-58-58q35-24 74.5-36.5T480-800q117 0 198.5 81.5T760-520q69 8 114.5 59.5T920-340q0 39-15 72.5T864-210ZM593-479Z",
+                ),
+                pathFillType = PathFillType.NonZero,
                 fill = SolidColor(Color.White),
             )
             .clearGroup()
@@ -328,7 +345,7 @@ private fun IconsPreview() = AppTheme {
             TvIcons.Home, TvIcons.Tv, TvIcons.Movie, TvIcons.Search, TvIcons.Explore, TvIcons.PlaylistPlay, TvIcons.Settings,
             TvIcons.Check, TvIcons.Bookmark, TvIcons.BookmarkBorder, TvIcons.VisibilityOff, TvIcons.RadioChecked,
             TvIcons.RadioUnchecked, TvIcons.PlayArrow, TvIcons.Pause, TvIcons.Replay10, TvIcons.Forward30, TvIcons.Subtitles,
-            TvIcons.Library, TvIcons.Download,
+            TvIcons.Library, TvIcons.Download, TvIcons.CloudOff, TvIcons.Info,
         )) Icon(vector, contentDescription = null, tint = Tokens.foreground)
     }
 }

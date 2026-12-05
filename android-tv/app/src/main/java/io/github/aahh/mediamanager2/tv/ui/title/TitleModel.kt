@@ -8,6 +8,8 @@ import io.github.aahh.mediamanager2.tv.api.Season
 import io.github.aahh.mediamanager2.tv.api.SeriesDetail
 import io.github.aahh.mediamanager2.tv.api.SeriesWatch
 import io.github.aahh.mediamanager2.tv.downloads.SubjectProgress
+import io.github.aahh.mediamanager2.tv.downloads.downloadKind
+import io.github.aahh.mediamanager2.tv.downloads.label
 import io.github.aahh.mediamanager2.tv.ui.PlayerRoute
 import io.github.aahh.mediamanager2.tv.ui.components.EpisodeStatus
 import java.time.LocalDate
@@ -98,6 +100,10 @@ fun seasonTabs(seasons: List<Season>): List<SeasonTab> =
 fun initialSeason(tabs: List<SeasonTab>, next: EpisodeDetail?): Int =
     next?.let { episode -> tabs.indexOfFirst { it.seasonNumber == episode.seasonNumber } }?.takeIf { it >= 0 } ?: 0
 
+/** The row Right from the play button goes to; null when the episode it plays is not in the shown season. */
+fun playEpisodeRow(shown: List<EpisodeDetail>, next: EpisodeDetail?): Int? =
+    next?.let { episode -> shown.indexOfFirst { it.id == episode.id } }?.takeIf { it >= 0 }
+
 private val DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)
 
 private fun airDate(text: String?): LocalDate? = text?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -110,7 +116,9 @@ fun episodeLine(episode: EpisodeDetail): String = listOfNotNull(
 
 /** The row's status: downloading, then watched, then on disk, then not out yet, else missing. */
 fun episodeStatus(episode: EpisodeDetail, playable: Playable?, live: SubjectProgress?, today: LocalDate): EpisodeStatus {
-    if (live != null) return EpisodeStatus.Downloading(live.percent ?: 0)
+    val label = live?.label
+    val state = live?.state
+    if (live != null && label != null && state != null) return EpisodeStatus.Downloading(live.percent ?: 0, label, downloadKind(state, live.word))
     if (playable != null && playable.viewCount > 0 && !stoppedPartway(playable.viewOffsetMs, playable.durationMs)) return EpisodeStatus.Ready("Watched")
     if (episode.hasFile) return EpisodeStatus.Ready(episode.file?.quality ?: "On disk")
     val aired = airDate(episode.airDate)

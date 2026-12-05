@@ -3,6 +3,7 @@ package io.github.aahh.mediamanager2.tv.ui
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.view.SoundEffectConstants
+import android.view.accessibility.CaptioningManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -55,10 +56,13 @@ import io.github.aahh.mediamanager2.tv.api.ApiResult
 import io.github.aahh.mediamanager2.tv.api.AuthApi
 import io.github.aahh.mediamanager2.tv.api.BrowseApi
 import io.github.aahh.mediamanager2.tv.api.LibraryApi
+import io.github.aahh.mediamanager2.tv.api.QueueApi
 import io.github.aahh.mediamanager2.tv.api.ServerClient
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsFeed
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsState
 import io.github.aahh.mediamanager2.tv.downloads.menuDownloads
+import io.github.aahh.mediamanager2.tv.settings.PlaybackPreferences
+import io.github.aahh.mediamanager2.tv.settings.SharedPreferenceStore
 import io.github.aahh.mediamanager2.tv.ui.components.DateTile
 import io.github.aahh.mediamanager2.tv.ui.components.DownloadsRing
 import io.github.aahh.mediamanager2.tv.ui.components.NavGroupLabel
@@ -67,14 +71,17 @@ import io.github.aahh.mediamanager2.tv.ui.components.SideMenuScrim
 import io.github.aahh.mediamanager2.tv.ui.components.TvIcons
 import io.github.aahh.mediamanager2.tv.ui.screens.AddressScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.AppDetailsScreen
+import io.github.aahh.mediamanager2.tv.ui.screens.CalendarScreen
 import io.github.aahh.mediamanager2.tv.ui.components.LocalServerImages
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImages
 import io.github.aahh.mediamanager2.tv.ui.screens.DiscoverScreen
+import io.github.aahh.mediamanager2.tv.ui.screens.DownloadsScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.FilmScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.HomeScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.LibraryKind
 import io.github.aahh.mediamanager2.tv.ui.screens.LibraryScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.LinkCodeScreen
+import io.github.aahh.mediamanager2.tv.ui.screens.ManageLibraryScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.OfflineScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.PlayerScreen
 import io.github.aahh.mediamanager2.tv.ui.screens.PlexListScreen
@@ -101,11 +108,15 @@ sealed interface Route
 @Serializable data object HomeRoute : Route
 @Serializable data object TvRoute : Route
 @Serializable data object FilmsRoute : Route
+@Serializable data object CalendarRoute : Route
 @Serializable data object SearchRoute : Route
 @Serializable data object DiscoverRoute : Route
 @Serializable data class PlexListRoute(val id: String, val title: String) : Route
 @Serializable data object SettingsRoute : Route
+@Serializable data object LibraryRoute : Route
 @Serializable data object AppDetailsRoute : Route
+/** Every download in one list, problems first (T06). */
+@Serializable data object DownloadsRoute : Route
 /** A Radarr movie's title page. */
 @Serializable data class FilmRoute(val movieId: Int) : Route
 /** A Sonarr series' title page. */
@@ -139,6 +150,12 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
     val feed = remember(client) { client?.let { DownloadsFeed.forServer(it, scope) } }
     val context = LocalContext.current
     val updates = remember { UpdateChecker(OkHttpClient(), installedVersionCode(context), isDebuggable(context)) }
+    val playback = remember {
+        PlaybackPreferences(SharedPreferenceStore(context.getSharedPreferences("playback", Context.MODE_PRIVATE))) {
+            context.getSystemService(CaptioningManager::class.java).fontScale
+        }
+    }
+    val versionName = remember { installedVersionName(context) }
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Unknown) }
     var updateDismissed by rememberSaveable { mutableStateOf(false) }
 
@@ -217,6 +234,7 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
                 } else {
                     LinkCodeScreen(client = active, onSignedIn = {
                         active.signedIn()
+                        session.rememberSignIn()
                         nav.navigate(HomeRoute) { popUpTo(nav.graph.id) { inclusive = true } }
                     }, onChangeAddress = {
                         nav.navigate(AddressRoute(session.address)) { popUpTo(nav.graph.id) { inclusive = true } }
@@ -229,8 +247,13 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
             composable<HomeRoute> { signedIn(client) { TopLevel(HomeRoute) { HomeScreen(LibraryApi(it), BrowseApi(it), onNavigate = ::go) } } }
             composable<TvRoute> { signedIn(client) { TopLevel(TvRoute) { LibraryScreen(LibraryKind.Shows, LibraryApi(it), feed, onNavigate = ::go) } } }
             composable<FilmsRoute> { signedIn(client) { TopLevel(FilmsRoute) { LibraryScreen(LibraryKind.Films, LibraryApi(it), feed, onNavigate = ::go) } } }
-            composable<SearchRoute> { signedIn(client) { TopLevel(SearchRoute) { SearchScreen(BrowseApi(it), onNavigate = ::go) } } }
-            composable<DiscoverRoute> { signedIn(client) { TopLevel(DiscoverRoute) { DiscoverScreen(BrowseApi(it), LibraryApi(it), onNavigate = ::go) } } }
+            composable<CalendarRoute> { signedIn(client) { TopLevel(CalendarRoute) { CalendarScreen(LibraryApi(it), feed, onNavigate = ::go) } } }
+            composable<LibraryRoute> { signedIn(client) { TopLevel(LibraryRoute) { ManageLibraryScreen(LibraryApi(it), feed, onNavigate = ::go) } } }
+            composable<SearchRoute> { signedIn(client) { TopLevel(SearchRoute) { SearchScreen(BrowseApi(it), LibraryApi(it), onNavigate = ::go) } } }
+            composable<DiscoverRoute> { signedIn(client) { TopLevel(DiscoverRoute) { DiscoverScreen(BrowseApi(it), LibraryApi(it), feed, onNavigate = ::go) } } }
+            composable<DownloadsRoute> {
+                signedIn(client) { active -> feed?.let { TopLevel(DownloadsRoute) { DownloadsScreen(it, LibraryApi(active), QueueApi(active), onNavigate = ::go) } } }
+            }
             composable<PlexListRoute> { entry ->
                 val route = entry.toRoute<PlexListRoute>()
                 signedIn(client) { TopLevel(route) { PlexListScreen(route.id, route.title, LibraryApi(it), onNavigate = ::go) } }
@@ -238,13 +261,31 @@ fun AppNavigation(session: AppSession, onLeave: () -> Unit, onHoldBack: ((() -> 
             composable<SettingsRoute> {
                 signedIn(client) { active ->
                     TopLevel(SettingsRoute) {
-                        SettingsScreen(AuthApi(active), onOpenAppDetails = { go(AppDetailsRoute) }, onLoggedOut = {
+                        SettingsScreen(AuthApi(active), playback, versionName, session.log, onOpenAppDetails = { go(AppDetailsRoute) }, onLoggedOut = {
                             nav.navigate(AddressRoute(session.address)) { popUpTo(nav.graph.id) { inclusive = true } }
                         })
                     }
                 }
             }
-            composable<AppDetailsRoute> { AppDetailsScreen(onBack = { nav.popBackStack() }) }
+            composable<AppDetailsRoute> {
+                signedIn(client) {
+                    TopLevel(AppDetailsRoute) {
+                        AppDetailsScreen(
+                            versionName = versionName,
+                            versionCode = installedVersionCode(context),
+                            serverAddress = session.address.orEmpty(),
+                            signedInAt = session.signedInAt,
+                            update = updateState,
+                            onCheckForUpdates = {
+                                updates.checkNow().also {
+                                    updateState = it
+                                    updateDismissed = false
+                                }
+                            },
+                        )
+                    }
+                }
+            }
             composable<FilmRoute> { entry ->
                 signedIn(client) { FilmScreen(entry.toRoute<FilmRoute>().movieId, LibraryApi(it), feed, onNavigate = ::go) }
             }
@@ -271,8 +312,8 @@ private fun signedIn(client: ServerClient?, content: @Composable (ServerClient) 
 
 // Top-level pages replace each other above Home, so Back from any of them ends at Home; title pages and the player stack.
 private fun NavHostController.navigateTo(route: Route) {
-    val topLevel = route is HomeRoute || route is TvRoute || route is FilmsRoute || route is SearchRoute ||
-        route is DiscoverRoute || route is PlexListRoute || route is SettingsRoute
+    val topLevel = route is HomeRoute || route is TvRoute || route is FilmsRoute || route is CalendarRoute || route is SearchRoute ||
+        route is DiscoverRoute || route is PlexListRoute || route is SettingsRoute || route is DownloadsRoute || route is LibraryRoute
     navigate(route) {
         if (topLevel) popUpTo<HomeRoute> { inclusive = route is HomeRoute }
         launchSingleTop = true
@@ -281,6 +322,9 @@ private fun NavHostController.navigateTo(route: Route) {
 
 private fun installedVersionCode(context: Context): Int =
     context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toInt()
+
+private fun installedVersionName(context: Context): String =
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
 
 private fun isDebuggable(context: Context): Boolean = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
@@ -292,8 +336,7 @@ private fun isDebuggable(context: Context): Boolean = (context.applicationInfo.f
  * when held anywhere. Right or Back puts focus back on the page, which closes the menu: on the item the user left, where a
  * focusRestorer remembers it. If the page has nothing to take focus, Right does nothing and Back goes back instead. Back
  * never opens the menu. An empty box beside the page takes focus when nothing on the page can. It sits beside the page
- * and never around it, because a focusable box around the page swallows the Back key. Calendar, Library and Downloads
- * have no page yet: they take focus and do nothing.
+ * and never around it, because a focusable box around the page swallows the Back key.
  */
 @Composable
 private fun Shell(
@@ -366,13 +409,16 @@ private fun Shell(
                     )
                     NavItem("Films", { Icon(TvIcons.Movie, null, tint = it) }, current is FilmsRoute, expanded, onClick = { onNavigate(FilmsRoute) })
                     NavItem("TV", { Icon(TvIcons.Tv, null, tint = it) }, current is TvRoute, expanded, onClick = { onNavigate(TvRoute) })
-                    NavItem("Calendar", { DateTile(today, it) }, selected = false, expanded = expanded, onClick = {})
+                    NavItem("Calendar", { DateTile(today, it) }, current is CalendarRoute, expanded, onClick = { onNavigate(CalendarRoute) })
                 }
                 Box(Modifier.height(39.dp)) { if (expanded) NavGroupLabel("Manage", Modifier.padding(start = 16.dp, top = 13.dp)) }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NavItem("Library", { Icon(TvIcons.Library, null, tint = it) }, selected = false, expanded = expanded, onClick = {})
-                    NavItem("Downloads", { DownloadsRing(downloads, it) }, selected = false, expanded = expanded, onClick = {})
-                    NavItem("Settings", { Icon(TvIcons.Settings, null, tint = it) }, current is SettingsRoute, expanded, onClick = { onNavigate(SettingsRoute) })
+                    NavItem("Library", { Icon(TvIcons.Library, null, tint = it) }, current is LibraryRoute, expanded, onClick = { onNavigate(LibraryRoute) })
+                    NavItem(
+                        "Downloads", { DownloadsRing(downloads, it, selected = current is DownloadsRoute) }, current is DownloadsRoute, expanded,
+                        onClick = { onNavigate(DownloadsRoute) },
+                    )
+                    NavItem("Settings", { Icon(TvIcons.Settings, null, tint = it) }, current is SettingsRoute || current is AppDetailsRoute, expanded, onClick = { onNavigate(SettingsRoute) })
                 }
             }
         },

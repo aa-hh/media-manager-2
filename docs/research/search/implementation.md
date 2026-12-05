@@ -90,7 +90,7 @@ As in [signal-pipeline.md](signal-pipeline.md), with two differences from that r
 2. **Search log and click route.** Start collecting data early: it tunes every weight later and feeds past picks.
 3. **Popular-titles copy (about 190,000 titles) and TMDB search.** Sonarr and Radarr lookups move to add time.
 4. **Ranking inputs.** Recently watched, downloaded, trending, Jellyfin watch data.
-5. **TV search screen** (today a placeholder) on the same route.
+5. **TV search screen** on the same route (built 4 Dec 2026 against today's lines; it groups rows by whether the library holds them, not by line).
 6. **Later:** watchlist boost (Trakt first), then the director/cast boost; fitting the weights from the log; and, only if measured as needed, a precomputed answer table for every 1 and 2 letter search held on each client.
 
 On step 6: with a 25 to 45 ms round trip from home, the first results already land well under the 100 ms that feels instant. The precomputed table pays off mainly on the TV and on slow connections, so it waits for real numbers from the search log.

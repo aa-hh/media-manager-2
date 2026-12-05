@@ -224,7 +224,7 @@ Now a sort step, not a boost ([ranking-spec.md](ranking-spec.md)).
   - On a result click (`onOpen`, wired at `src/client/Home.tsx:213`), send `POST /api/search/click` with `{ visit, seq, key, position }`, copying `metrics.ts`'s fetch (`src/client/metrics.ts:25-29`): `keepalive`, and the `X-Requested-With` header.
 - **Server checks:** every signed-in POST must pass `requireBrowserPost` (`src/server/app.ts:272-288`, applied at line 606). The default 1 KB body limit (lines 248-251) is enough.
 - **Desktop** loads the same web app, so it sends `client=web`. Telling the two apart was not checked.
-- **TV** (`android-tv/`): add the same parameters where `BrowseApi.search` builds the URL (`Browse.kt:182`); the click goes through `client.post`, which already adds the required headers (`ServerClient.kt:61-67`). `SearchScreen.kt` is still a placeholder, so this lands with the TV search screen.
+- **TV** (`android-tv/`): add the same parameters where `BrowseApi.search` builds the URL (`Browse.kt:182`); the click goes through `client.post`, which already adds the required headers (`ServerClient.kt:61-67`). The TV search screen (`SearchScreen.kt`, `tv/ui/browse/Search.kt`) is built and sends neither yet.
 
 ### Tables (one new migration string)
 

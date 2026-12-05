@@ -1,5 +1,6 @@
 package io.github.aahh.mediamanager2.tv.api
 
+import java.time.Instant
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
@@ -29,7 +30,7 @@ data class TvCounts(val episodeFileCount: Int, val episodeCount: Int, val totalE
 @Serializable
 data class MovieFlags(val hasFile: Boolean, val isAvailable: Boolean)
 
-/** One card of `GET /api/library/titles`. `type` is `tv` or `movie`. */
+/** One card of `GET /api/library/titles`. `type` is `tv` or `movie`; `status` is Sonarr's or Radarr's, null from an older server. */
 @Serializable
 data class LibraryTitle(
     val type: String,
@@ -44,6 +45,7 @@ data class LibraryTitle(
     val tv: TvCounts? = null,
     val movie: MovieFlags? = null,
     val watch: TitleWatch? = null,
+    val status: String? = null,
 )
 
 @Serializable
@@ -73,9 +75,15 @@ data class LibraryWatch(
     val recentlyAddedFilms: List<RecentlyAddedItem> = emptyList(),
 )
 
-/** `GET /api/library/titles`. */
 @Serializable
-data class LibraryTitles(val titles: List<LibraryTitle>, val watch: LibraryWatch)
+data class ServiceOutcome(val kind: String)
+
+@Serializable
+data class LibraryServices(val sonarr: ServiceOutcome? = null, val radarr: ServiceOutcome? = null)
+
+/** `GET /api/library/titles`; `services` says whether Sonarr and Radarr answered, null from an older server. */
+@Serializable
+data class LibraryTitles(val titles: List<LibraryTitle>, val watch: LibraryWatch, val services: LibraryServices? = null)
 
 /** A Plex item to play, from a title's detail reply. */
 @Serializable
@@ -143,9 +151,58 @@ data class Season(val seasonNumber: Int, val monitored: Boolean = false, val pos
 @Serializable
 data class TitleLinks(val imdbId: String? = null, val tvdbId: Int? = null, val tmdbId: Int? = null)
 
-/** `GET /api/library/preview/sonarr/tmdb/:tmdbId`, read only for its links: a show outside the library has `id: null`. */
+/**
+ * `GET /api/library/preview/sonarr/tmdb/:tmdbId`: a show outside the library has `id: null`. Adding reads its links;
+ * Discover also reads the status, ratings and seasons.
+ */
 @Serializable
-data class ShowPreview(val links: TitleLinks? = null)
+data class ShowPreview(
+    val links: TitleLinks? = null,
+    val status: String? = null,
+    val ended: Boolean = false,
+    val firstAired: String? = null,
+    val ratingsBySite: SiteRatings? = null,
+    val seasons: List<PreviewSeason> = emptyList(),
+)
+
+/** One rating site's score: IMDb 0-10, Rotten Tomatoes and Metacritic 0-100. */
+@Serializable
+data class SiteRating(val value: Double)
+
+/** The sites Discover shows; a site with no score is null. */
+@Serializable
+data class SiteRatings(val imdb: SiteRating? = null, val rottenTomatoes: SiteRating? = null, val metacritic: SiteRating? = null)
+
+@Serializable
+data class ReleaseDates(val inCinemas: String? = null, val digital: String? = null, val physical: String? = null)
+
+/** `GET /api/library/preview/radarr/:tmdbId`: a film looked up by its TMDB id. `status` is Radarr's (`released`, `inCinemas`, ...). */
+@Serializable
+data class FilmPreview(
+    val status: String? = null,
+    val year: Int? = null,
+    val runtime: Int? = null,
+    val ratings: SiteRatings? = null,
+    val releaseDates: ReleaseDates? = null,
+    val collectionTmdbId: Int? = null,
+)
+
+@Serializable
+data class PreviewSeason(val seasonNumber: Int)
+
+@Serializable
+data class AiringSeason(val seasonNumber: Int, val aired: Int = 0)
+
+/** `GET /api/library/tmdb/tv/:tmdbId/airing`: aired episodes per season and the next air date, from TMDB. */
+@Serializable
+data class Airing(val seasons: List<AiringSeason>? = null, val nextAirDate: String? = null)
+
+@Serializable
+data class CollectionSize(val films: Int, val allReleased: Boolean = false)
+
+/** `GET /api/library/tmdb/collection/:collectionTmdbId`. */
+@Serializable
+data class CollectionAnswer(val collection: CollectionSize? = null)
 
 /** `GET /api/library/series/:id`. */
 @Serializable
@@ -166,6 +223,8 @@ data class SeriesDetail(
     val seasons: List<Season> = emptyList(),
     val episodes: List<EpisodeDetail> = emptyList(),
     val watch: SeriesWatch? = null,
+    val heroBackdropUrl: String? = null,
+    val logoUrl: String? = null,
 )
 
 /** `GET /api/library/movie/:id`. */
@@ -188,6 +247,8 @@ data class MovieDetail(
     val sizeOnDisk: Long = 0,
     val file: FileSummary? = null,
     val watch: MovieWatch? = null,
+    val heroBackdropUrl: String? = null,
+    val logoUrl: String? = null,
 )
 
 /** One of the signed-in Plex user's video lists. */
@@ -205,6 +266,56 @@ data class PlaylistItem(val service: Service, val id: Int, val episode: EpisodeR
 @Serializable
 data class PlaylistItems(val kind: String, val title: String? = null, val items: List<PlaylistItem> = emptyList())
 
+/**
+ * One Home card's top, from saved copies (`GET /api/library/heroes`). [logo] is `ready` (the logo is [logoUrl]), `none`
+ * (the title has no logo) or `loading` (not known yet; ask again). A Trakt card's answer carries only the logo.
+ */
+@Serializable
+data class HeroAnswer(
+    val overview: String? = null,
+    val genre: String? = null,
+    val runtime: Int? = null,
+    val heroBackdropUrl: String? = null,
+    val logoUrl: String? = null,
+    val logo: String = "loading",
+)
+
+/** `GET /api/library/heroes`: answers by card key; a library title the server has no saved copy of is left out. */
+@Serializable
+data class Heroes(val heroes: Map<String, HeroAnswer> = emptyMap())
+
+/**
+ * One entry of `GET /api/library/calendar`. [kind] is `episode` (with [seriesId], [seriesTitle], [seasonNumber],
+ * [episodeNumber], a [title] that may be null and [finaleType] `series`, `season` or `midseason`) or `movie` (with [title],
+ * [year], [release] `cinema`, `digital` or `physical`, and [isAvailable]); [at] is the ISO instant it airs or comes out.
+ */
+@Serializable
+data class CalendarEntry(
+    val kind: String,
+    val id: Int,
+    val at: String,
+    val seriesId: Int? = null,
+    val seriesTitle: String? = null,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val title: String? = null,
+    val year: Int? = null,
+    val release: String? = null,
+    val hasFile: Boolean = false,
+    val monitored: Boolean = false,
+    val isAvailable: Boolean = false,
+    val finaleType: String? = null,
+)
+
+/** How one service answered the calendar read: `kind` `ok`, `not_configured`, `unreachable` or `rejected`. */
+@Serializable data class CalendarOutcome(val kind: String)
+
+/** The calendar read's outcome per service; Sonarr's covers the episodes and Radarr's the films. */
+@Serializable data class CalendarServices(val sonarr: CalendarOutcome? = null, val radarr: CalendarOutcome? = null)
+
+/** `GET /api/library/calendar`: the monitored entries in the window, sorted by [CalendarEntry.at], and each service's outcome. */
+@Serializable data class CalendarReply(val entries: List<CalendarEntry> = emptyList(), val services: CalendarServices? = null)
+
 @Serializable
 private data class WatchedBody(val watched: Boolean)
 
@@ -216,8 +327,8 @@ private data class MonitorSeries(val seriesId: Int, val monitored: Boolean, val 
 @Serializable
 private data class MonitorMovie(val movieId: Int, val monitored: Boolean, val service: String = "radarr", val kind: String = "movie")
 
-/** The library routes the TV's Home, TV, Films, title pages and list pages read. */
-class LibraryApi(private val client: ServerClient) {
+/** The library routes the TV's Home, TV, Films, title pages and list pages read; [client] is visible so a page can tell which server a kept reply came from. */
+class LibraryApi(internal val client: ServerClient) {
     suspend fun titles(): ApiResult<LibraryTitles> = client.get("/api/library/titles", LibraryTitles.serializer())
 
     suspend fun series(id: Int): ApiResult<SeriesDetail> = client.get("/api/library/series/$id", SeriesDetail.serializer())
@@ -229,6 +340,34 @@ class LibraryApi(private val client: ServerClient) {
         require(tmdbId > 0) { "not a TMDB id" }
         return client.get("/api/library/preview/sonarr/tmdb/$tmdbId", ShowPreview.serializer())
     }
+
+    /** A film looked up by its TMDB id: its status, release dates, runtime, ratings and collection. */
+    suspend fun previewFilm(tmdbId: Int): ApiResult<FilmPreview> {
+        require(tmdbId > 0) { "not a TMDB id" }
+        return client.get("/api/library/preview/radarr/$tmdbId", FilmPreview.serializer())
+    }
+
+    /** A show's aired episodes per season and its next air date, by TMDB id. */
+    suspend fun airing(tmdbId: Int): ApiResult<Airing> {
+        require(tmdbId > 0) { "not a TMDB id" }
+        return client.get("/api/library/tmdb/tv/$tmdbId/airing", Airing.serializer())
+    }
+
+    /** How many films a TMDB collection holds. */
+    suspend fun collectionSize(collectionTmdbId: Int): ApiResult<CollectionAnswer> {
+        require(collectionTmdbId > 0) { "not a TMDB id" }
+        return client.get("/api/library/tmdb/collection/$collectionTmdbId", CollectionAnswer.serializer())
+    }
+
+    /** The top of Home for up to 300 cards in one read, keyed `sonarr:<id>`, `radarr:<id>`, `movie:<tmdbId>` or `tv:<tmdbId>`. */
+    suspend fun heroes(keys: List<String>): ApiResult<Heroes> {
+        require(keys.size in 1..300 && keys.all(HERO_KEY::matches)) { "not 1 to 300 card keys" }
+        return client.get("/api/library/heroes?items=${keys.joinToString(",")}", Heroes.serializer())
+    }
+
+    /** What airs and comes out from [start] to [end]; the server takes at most 45 days per request. */
+    suspend fun calendar(start: Instant, end: Instant): ApiResult<CalendarReply> =
+        client.get("/api/library/calendar?start=$start&end=$end", CalendarReply.serializer())
 
     suspend fun playlists(): ApiResult<Playlists> = client.get("/api/library/playlists", Playlists.serializer())
 
@@ -261,5 +400,6 @@ class LibraryApi(private val client: ServerClient) {
 
     private companion object {
         val PLAYLIST_ID = Regex("^\\d{1,12}$")
+        val HERO_KEY = Regex("^(sonarr|radarr|movie|tv):[1-9]\\d{0,9}$")
     }
 }

@@ -1,5 +1,6 @@
 package io.github.aahh.mediamanager2.tv.api
 
+import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -29,7 +30,7 @@ class LibraryPlaybackTest {
 
     private fun reply(body: String, code: Int = 200) = server.enqueue(MockResponse().setResponseCode(code).setBody(body))
 
-    // The Home rails read these fields from the titles reply (src/server/watchStatus.ts); renaming one turns this red.
+    // The Home rails and the Films and TV pages read these fields from the titles reply (src/server/watchStatus.ts); renaming one turns this red.
     @Test
     fun theTitlesReplyFeedsTheHomeRails() = runTest {
         reply("""{"titles":[{"type":"tv","service":"sonarr","id":7,"title":"Slow Horses","year":2022,"added":null,"monitored":true,
@@ -45,6 +46,8 @@ class LibraryPlaybackTest {
         assertEquals(TitleWatch("show", "55", leafCount = 6, viewedLeafCount = 2), titles.titles.single().watch)
         assertEquals(EpisodeRef(1, 2, "Hello"), titles.watch.continueWatching.single().episode)
         assertEquals(listOf(RecentlyAddedItem("sonarr", 7, 1_700_000_000_000)), titles.watch.recentlyAddedTv)
+        assertEquals("continuing", titles.titles.single().status)
+        assertEquals("not_configured", titles.services?.radarr?.kind)
     }
 
     // Plex off or down is a kind, not a failure, so Home still shows the library; failing to decode it turns this red.
@@ -86,6 +89,40 @@ class LibraryPlaybackTest {
         assertEquals(121361, show.links!!.tvdbId)
     }
 
+    // Discover's top reads these fields from four routes the live server already has; renaming one of these fields in
+    // Library.kt, or pointing a call at another path, turns this red.
+    @Test
+    fun discoverDetailsReadTheServersFields() = runTest {
+        reply("""{"id":null,"title":"Ember & Ash","year":2026,"status":"inCinemas","runtime":124,"overview":"x","logoUrl":null,
+            "ratings":{"imdb":{"value":8.1,"votes":1200},"tmdb":{"value":7.9,"votes":300},"metacritic":null,
+            "rottenTomatoes":{"value":94,"votes":0},"trakt":null},
+            "releaseDates":{"inCinemas":"2026-11-20T00:00:00Z","digital":"2027-01-14T00:00:00Z","physical":null},
+            "collection":"Ember","collectionTmdbId":555}""")
+        reply("""{"id":null,"title":"Paper Moons","status":"ended","ended":true,"firstAired":"2024-03-01","network":"BBC",
+            "ratingsBySite":{"imdb":{"value":7.6,"votes":900},"rottenTomatoes":null,"rottenTomatoesAudience":{"value":80,"votes":10},
+            "metacritic":{"value":71,"votes":20}},"seasons":[{"seasonNumber":0,"monitored":false},{"seasonNumber":1},{"seasonNumber":2}],
+            "links":{"imdbId":"tt1","tvdbId":42,"tmdbId":99}}""")
+        reply("""{"seasons":[{"seasonNumber":1,"aired":8,"episodeCount":8},{"seasonNumber":2,"aired":3}],"nextAirDate":"2026-12-10"}""")
+        reply("""{"collection":{"films":3,"allReleased":false,"name":"Ember"}}""")
+        val film = (library.previewFilm(77) as ApiResult.Ok).value
+        val show = (library.previewShowByTmdb(99) as ApiResult.Ok).value
+        val airing = (library.airing(99) as ApiResult.Ok).value
+        val collection = (library.collectionSize(555) as ApiResult.Ok).value
+        assertEquals("/api/library/preview/radarr/77", server.takeRequest().path)
+        assertEquals("/api/library/preview/sonarr/tmdb/99", server.takeRequest().path)
+        assertEquals("/api/library/tmdb/tv/99/airing", server.takeRequest().path)
+        assertEquals("/api/library/tmdb/collection/555", server.takeRequest().path)
+        assertEquals(94.0, film.ratings!!.rottenTomatoes!!.value, 0.0)
+        assertEquals("2027-01-14T00:00:00Z", film.releaseDates!!.digital)
+        assertEquals(124, film.runtime)
+        assertTrue(show.ended)
+        assertEquals(7.6, show.ratingsBySite!!.imdb!!.value, 0.0)
+        assertEquals(listOf(0, 1, 2), show.seasons.map { it.seasonNumber })
+        assertEquals("2026-12-10", airing.nextAirDate)
+        assertEquals(3, airing.seasons!![1].aired)
+        assertEquals(3, collection.collection!!.films)
+    }
+
     // A list's page reads its items, and a bad id never reaches the server; dropping the check turns this red.
     @Test
     fun aPlexListReadsItsItems() = runTest {
@@ -98,6 +135,29 @@ class LibraryPlaybackTest {
         } catch (expected: IllegalArgumentException) {
         }
         assertEquals("$origin/api/images/plex/playlist/900", library.playlistCollage("900").toString())
+    }
+
+    // Home's top comes from one heroes read keyed by card; renaming a field, changing the query, or dropping the key check
+    // (so a bad key or 301 keys reach the server, which answers 400) turns this red.
+    @Test
+    fun theHeroesReadAsksForEveryCardInOneQuery() = runTest {
+        reply("""{"heroes":{"sonarr:7":{"overview":"Spies.","genre":"Drama","runtime":50,"heroBackdropUrl":"/api/images/h.jpg",
+            "logoUrl":"/api/images/l.png","logo":"ready"},"movie:603":{"overview":null,"genre":null,"runtime":null,
+            "heroBackdropUrl":null,"logoUrl":null,"logo":"loading"}}}""")
+        val heroes = (library.heroes(listOf("sonarr:7", "movie:603")) as ApiResult.Ok).value.heroes
+        val url = server.takeRequest().requestUrl!!
+        assertEquals("/api/library/heroes", url.encodedPath)
+        assertEquals("sonarr:7,movie:603", url.queryParameter("items"))
+        assertEquals(HeroAnswer("Spies.", "Drama", 50, "/api/images/h.jpg", "/api/images/l.png", "ready"), heroes["sonarr:7"])
+        assertEquals(HeroAnswer(logo = "loading"), heroes["movie:603"])
+        for (bad in listOf(listOf("list:5"), listOf("sonarr:0"), List(301) { "tv:${it + 1}" }, emptyList())) {
+            try {
+                library.heroes(bad)
+                fail("a bad heroes read was sent")
+            } catch (expected: IllegalArgumentException) {
+            }
+        }
+        assertEquals(1, server.requestCount)
     }
 
     // The T23 routes take exactly these bodies; a different one is a 400 from the server, which turns this red.
@@ -200,5 +260,27 @@ class LibraryPlaybackTest {
         assertEquals("12.1", PlaybackApi.platformVersion("12.1"))
         assertEquals("15", PlaybackApi.platformVersion("15 Beta 2"))
         assertEquals("9", PlaybackApi.platformVersion("Tiramisu"))
+    }
+
+    // The Calendar page reads these fields from the calendar reply (src/server/library.ts); renaming one of these fields,
+    // or changing how start and end are sent, turns this red.
+    @Test
+    fun theCalendarReplyFeedsTheCalendarPage() = runTest {
+        reply("""{"entries":[{"service":"sonarr","kind":"episode","id":101,"seriesId":7,"seriesTitle":"Northbound","seasonNumber":3,"episodeNumber":2,"title":"The Crossing","at":"2026-12-04T20:00:00Z","hasFile":false,"monitored":true,"quality":null,"finaleType":"season"},{"service":"radarr","kind":"movie","id":3,"title":"Kestrel","year":2026,"at":"2026-12-04T00:00:00Z","release":"digital","hasFile":false,"monitored":true,"isAvailable":true}],"services":{"sonarr":{"kind":"ok","count":1},"radarr":{"kind":"unreachable"}}}""")
+        val result = library.calendar(Instant.parse("2026-11-26T23:00:00Z"), Instant.parse("2026-12-24T23:00:00Z"))
+        assertEquals("/api/library/calendar?start=2026-11-26T23:00:00Z&end=2026-12-24T23:00:00Z", server.takeRequest().path)
+        val reply = (result as ApiResult.Ok).value
+        assertEquals(
+            CalendarEntry(
+                kind = "episode", id = 101, at = "2026-12-04T20:00:00Z", seriesId = 7, seriesTitle = "Northbound", seasonNumber = 3,
+                episodeNumber = 2, title = "The Crossing", monitored = true, finaleType = "season",
+            ),
+            reply.entries[0],
+        )
+        val film = reply.entries[1]
+        assertEquals("digital", film.release)
+        assertTrue(film.isAvailable)
+        assertEquals(2026, film.year)
+        assertEquals("unreachable", reply.services?.radarr?.kind)
     }
 }

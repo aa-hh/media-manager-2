@@ -9,6 +9,8 @@ import io.github.aahh.mediamanager2.tv.api.Playable
 import io.github.aahh.mediamanager2.tv.api.Season
 import io.github.aahh.mediamanager2.tv.api.SeriesDetail
 import io.github.aahh.mediamanager2.tv.api.SeriesWatch
+import io.github.aahh.mediamanager2.tv.downloads.DownloadKind
+import io.github.aahh.mediamanager2.tv.downloads.LibraryDownloadState
 import io.github.aahh.mediamanager2.tv.downloads.SubjectProgress
 import io.github.aahh.mediamanager2.tv.ui.components.EpisodeStatus
 import org.junit.Assert.assertFalse
@@ -74,7 +76,7 @@ class TitleModelTest {
     }
 
     // An episode row says the one status that matters most. Reordering the checks in episodeStatus, or showing a queued
-    // download (no percent yet) as anything but 0%, turns this red.
+    // download (no percent yet) as anything but 0%, turns this red; so does printing "Downloading" for a queued download.
     @Test
     fun episodeStatusPrecedence() {
         val today = LocalDate.of(2026, 3, 10)
@@ -82,8 +84,10 @@ class TitleModelTest {
         val onDisk = episode(1, 1, 1, quality = "1080p")
         val notOnDisk = { airDate: String? -> episode(1, 1, 1, hasFile = false, airDate = airDate) }
         val rows = listOf(
-            Triple(onDisk, watched, SubjectProgress("downloading", "live", 42, 0)) to EpisodeStatus.Downloading(42),
-            Triple(onDisk, null, SubjectProgress("queued", "muted", null, 0)) to EpisodeStatus.Downloading(0),
+            Triple(onDisk, watched, SubjectProgress("downloading", "live", 42, 0, LibraryDownloadState.Downloading)) to EpisodeStatus.Downloading(42),
+            Triple(onDisk, null, SubjectProgress("queued", "muted", null, 0, LibraryDownloadState.Waiting)) to EpisodeStatus.Downloading(0, "Queued", DownloadKind.Queued),
+            // Giving a paused episode the running kind, so its line fills lime, turns this row red.
+            Triple(onDisk, null, SubjectProgress("paused", "normal", 5, 0, LibraryDownloadState.Waiting)) to EpisodeStatus.Downloading(5, "Paused", DownloadKind.Queued),
             Triple(onDisk, watched, null) to EpisodeStatus.Ready("Watched"),
             Triple(onDisk, Playable(ratingKey = "r", viewCount = 1, viewOffsetMs = 100, durationMs = 1_000), null) to EpisodeStatus.Ready("1080p"),
             Triple(episode(1, 1, 1), null, null) to EpisodeStatus.Ready("On disk"),
@@ -107,6 +111,16 @@ class TitleModelTest {
         assertEquals(1, initialSeason(tabs, episode(1, 2, 3)))
         assertEquals(0, initialSeason(tabs, null))
         assertEquals("a season with no tab", 0, initialSeason(tabs, episode(1, 7, 1)))
+    }
+
+    // Right from the play button lands on the row of the episode it plays. Returning the row beside the button (any fixed
+    // or neighbouring row) instead of the played episode's own row turns this red.
+    @Test
+    fun rightFromPlayGoesToThePlayedEpisodeRow() {
+        val shown = (1..6).map { episode(it, 1, it) }
+        assertEquals(3, playEpisodeRow(shown, episode(4, 1, 4)))
+        assertNull("an episode of another season", playEpisodeRow(shown, episode(20, 2, 4)))
+        assertNull(playEpisodeRow(shown, null))
     }
 
     // The facts line under the title drops what the library does not know. Printing an empty part (a dangling " · "),

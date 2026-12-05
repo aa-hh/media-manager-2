@@ -513,7 +513,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
   - `Theme.kt` copies every dark token from `src/client/globals.css` into tv-material `darkColorScheme` plus a token object, same names in camelCase.
   - One route per FINAL frame. Each stub has its final signature.
   - Routing: no address → Address; no session → LinkCode; else Home. A later 401 → LinkCode.
-  - Side menu (rebuilt from T04 on 17 Nov): Search, Discover; under "Watch": Home, Films, TV, Calendar; under "Manage": Library, Downloads, Settings. Narrow at rest on every main page; it opens over the page with focus on Home. Calendar, Library and Downloads have no page yet: their rows take focus and OK does nothing. Plex lists are reached from Home's Playlists row. Back never opens the menu: it closes an open menu, returns from a main page to Home, and on Home leaves the app. The app opens on Home.
+  - Side menu (rebuilt from T04 on 17 Nov): Search, Discover; under "Watch": Home, Films, TV, Calendar; under "Manage": Library, Downloads, Settings. Narrow at rest on every main page; it opens over the page with focus on Home. Downloads opens the Downloads page (T36). Plex lists are reached from Home's Playlists row. Back never opens the menu: it closes an open menu, returns from a main page to Home, and on Home leaves the app. The app opens on Home.
   - Routes for Home, TV, Films, Search, Discover, a Plex list (by id) and Settings, plus the title pages.
   - Log out (from Settings) goes to Address with the old address filled in and focus on Continue. There is no other address-change route.
   - Back goes back one screen: with the menu open it closes the menu, on a main page it returns to Home, and on Home it leaves the app. Back never opens the menu. Holding Back goes to Home from any signed-in page but the player, and does nothing on Home. It works on Android 15 and older; from Android 16 the system hands the app one Back on release, so a hold acts as one press.
@@ -564,7 +564,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
 - **Files:** the stubs for those frames.
 - **What:** From S4a and S4d on T08.
   - Home: the focused card's backdrop at the top; rows Continue watching, Recently added TV, Recently added films (from `/api/library/titles` `watch`), Playlists (from `GET /api/library/playlists`, pictures from the T29 collage route), then the Trakt rows from `/api/discover/home`. An empty or failing row is hidden; all empty shows "Nothing here yet" with Go to Discover. Focus starts on the first Continue watching card.
-  - Discover: Trakt rows only.
+  - Discover: Trakt rows only. Rebuilt 4 Dec 2026 from T05 · Discover: Home's rows through `HomeRowsPage`, a full-screen picture, and a words block with the release status, type and length, and IMDb, Rotten Tomatoes and Metacritic scores, read after focus rests 200 ms from `/api/library/preview/radarr/:tmdbId`, `/api/library/preview/sonarr/tmdb/:tmdbId`, `/api/library/tmdb/tv/:tmdbId/airing` and the logo route (no server change). OK on a title not in the library opens the add step in place of the rows; cards already in the library carry a check or a download ring.
   - Cards with the hold-OK action list and Play/Pause (T33); played marks; posters through Coil.
 - **Kind:** new-code · **Depends on:** T13b, T08, T23, T27 deployed, T29 (playlist pictures), S4d
 - **Model:** Sonnet 5.5. **Effort:** medium.
@@ -573,6 +573,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
 **T16b · TV and Films pages** (T16 split, 31 Oct)
 - **Files:** the stubs for those frames.
 - **What:** From S4d. One grid page used twice, for shows and for films, with the tabs All, Continue watching, Unwatched, Missing, Downloading. All but Downloading filter `/api/library/titles`; Downloading reads T26. Per-tab empty text as the interactions doc. Cards as T16a.
+- **As built (Dec 2026):** `ui/screens/LibraryScreen.kt` is the page and its states, and keeps the last reply in memory so coming back from a title is instant; `ui/components/PosterGrid.kt` is the grid, reusable with other cards; `ui/browse/LibraryTabs.kt` holds the tab rules, ported from `src/client/library/grid.ts`; `ui/components/Offline.kt` is T03d C1 inside the page. OK picks a tab. No text under cards (owner, 4 Dec). The interactions doc is not in the repo, so every empty-tab wording except T03d C5's was written for this task.
 - **Kind:** new-code · **Depends on:** T13b, T08, T23, T26, S4d
 - **Model:** Sonnet 5.5. **Effort:** medium.
 - **Verify:** build green; S6b.
@@ -581,6 +582,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
 - **Files:** the stubs for those frames.
 - **What:**
   - From S4a.
+  - Search page (built 4 Dec 2026): the text field at the top, focused on open; results as you type from `GET /api/search`, read line by line, in one row of Home's cards under two headings ("In your library", then "Not in your library · from Radarr and Sonarr"); the focused card is named on one line under the field, because no card has text under it. OK opens a library title's page, or the add dialog for any other title. `tv/ui/browse/Search.kt` holds the 250 ms wait, the cancelling of a search the typing has overtaken, and the grouping. `POST /api/search/click` is not sent: the server has no such route yet.
   - Title-page action buttons after Play.
   - Monitored toggles on rows via `POST /api/library/monitor`.
   - Live per-season and per-episode progress from T26.
@@ -674,12 +676,12 @@ The owner added these during the TV design work. Scope and the owner's answers: 
 - **Verify:** build green; S6b.
 
 **T32 · Settings page** (AA-442)
-- **Files:** the Settings stubs; new `…/tv/settings/PlaybackPreferences.kt`.
-- **What:** From S4d.
-  - Playback, saved on the TV: subtitle size (the five sizes; a saved pick beats the caption setting), preferred audio language, preferred subtitle language (with Off), default quality (Original or the desktop's steps). Languages apply on the TV only and are never written to Plex (owner, 31 Oct).
-  - Log out: confirm (Log out / Cancel, Cancel focused), `POST /auth/logout`, forget the cookie, then Address as T13a.
-  - App details: version name, server address, Check for updates (T10 `checkNow()`, then T19's prompt or "You're up to date").
-  - Get logs: sends T30's buffer with `POST /api/device-logs` and shows the reference large. Blocked while in flight. The owner reads a log at `/api/device-logs/<reference>` in a signed-in browser; there is no web list (owner, 31 Oct).
+- **Files:** `…/tv/ui/screens/SettingsScreen.kt` and `AppDetailsScreen.kt`, `…/tv/ui/components/Settings.kt`, `…/tv/settings/PlaybackPreferences.kt` with tests.
+- **What:** Built from T03d B1 to B5.
+  - Playback, saved on the TV in `PlaybackPreferences`: subtitle size (the five sizes; a saved pick beats the caption setting), audio language (English until changed), subtitle language (Off until changed), default quality (Original or the desktop's steps). Languages apply on the TV only and are never written to Plex (owner, 31 Oct). The player reads them from T09a on.
+  - Log out: confirm (Cancel focused), `POST /auth/logout`, forget the cookie, then Address as T13a.
+  - App details: version, server address, this TV's name and sign-in date, and Check for updates (T10 `checkNow()`, then the update prompt or "Up to date · checked just now").
+  - Get logs: sends T30's buffer with `POST /api/device-logs` and shows the reference in a sentence. Blocked while in flight. The buffer holds the app's start and each failed request to our server. The owner reads a log at `/api/device-logs/<reference>` in a signed-in browser; there is no web list (owner, 31 Oct).
 - **Kind:** new-code · **Depends on:** T13b, T08, T10, T19, T30, S4d
 - **Model:** Sonnet 5.5. **Effort:** medium.
 - **Verify:** build green; S6b.
@@ -691,6 +693,27 @@ The owner added these during the TV design work. Scope and the owner's answers: 
 - **Kind:** new-code · **Depends on:** T13b, T09a
 - **Model:** Sonnet 5.5. **Effort:** low.
 - **Verify:** `sh scripts/android-tv.sh test` green.
+
+**T34 · Calendar page** (added 4 Dec)
+- **Files:** `…/tv/ui/screens/CalendarScreen.kt`, `…/tv/ui/browse/Calendar.kt` with tests, the corner tag in `…/tv/ui/components/Tag.kt`.
+- **What:** Built from T08 · Calendar on Home's rows page (`HomeRowsPage`). One read of `GET /api/library/calendar` for the seven days before today and the 21 from today; posters from `/api/library/titles`, logos and pictures from `/api/library/heroes`, download percent from T26's feed. One row per day, This past week above Today, a line of day names over the open row, one tag per card. View only: OK opens the show's or film's page. The last reply is kept in memory, so Back from a title page is instant. No server change.
+- **Kind:** new-code · **Depends on:** T16a, T26
+- **Verify:** `sh scripts/android-tv.sh test` and `build` green; the on-TV checks in the pull request.
+
+**T35 · Library page** (AA-402)
+- **Files:** new `…/tv/ui/screens/ManageLibraryScreen.kt`, `…/tv/ui/browse/ManageLibrary.kt`, `…/tv/ui/components/Library.kt`; `PosterGrid.kt`, `…/tv/downloads/Model.kt`, `Navigation.kt`; tests in `RailsTest.kt` and `DownloadsModelTest.kt`.
+- **What:** From the Figma section T07 · Library (176:53345; not this plan's T07). The side menu's Library row opens the management view of every title, films and shows together: five chips with counts (Needs attention, Downloading, Not out yet, Not monitored, All) over T16b's grid at six columns, one line describing whatever has focus, and one mark per card. It opens on Needs attention. OK picks a chip; OK on a card opens its title page; the page has no actions of its own.
+- **As built (Dec 2026):** everything comes from `/api/library/titles` and T26, with no server change. That reply has no dates, sort title or per-season counts, so the Not out yet mark is an empty date tile and its line says "Not out yet"; Not out yet holds films Radarr calls not available and shows Sonarr calls upcoming; a missing line counts episodes, not seasons; All sorts by title. A stalled or blocked download says "the Downloads page says why" in place of a reason.
+- **Tests:** which chip holds which title and in what order; the stalled tag; one mark per card; the line's wording; a title's download state.
+- **Kind:** new-code · **Depends on:** T16b, T26
+- **Model:** Opus. **Effort:** high.
+- **Verify:** `sh scripts/android-tv.sh test` green.
+
+**T36 · Downloads page**
+- **Files:** new `…/tv/ui/screens/DownloadsScreen.kt`, `…/tv/ui/components/Downloads.kt`, `…/tv/downloads/Page.kt`, `…/tv/api/Queue.kt`, with tests.
+- **What:** From Figma T06 · Downloads. One list read from T26's feed, problems first, with a one-sentence reason. Stalled or import blocked: Leave it, Remove and search again (`POST /api/queue/:service/:id/remove` with `blocklist_search`, after one confirm that shows `GET /api/advice/:hash` in plain words), Open the title. Delayed: Keep waiting, Grab now (`POST /api/queue/:service/:id/grab`), Open the title. No server change; the torrent always keeps seeding.
+- **Kind:** new-code · **Depends on:** T26, T13b
+- **Verify:** `sh scripts/android-tv.sh test` and `build` green; the on-TV checks.
 
 Changes to earlier tasks (also noted on their Linear tickets):
 - **T08:** models for the recently added fields, the playlist routes, the collage route, `/auth/logout`, `/api/device-logs`, and T29's start fields.

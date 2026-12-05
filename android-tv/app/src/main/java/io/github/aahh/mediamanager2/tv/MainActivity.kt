@@ -14,6 +14,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val session = AppSession(applicationContext)
+        session.log.log("app", "started")
         setContent {
             AppTheme {
                 AppNavigation(session, onLeave = ::finish, onHoldBack = { holdBack = it })
