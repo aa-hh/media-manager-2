@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -119,7 +121,12 @@ fun HomeRowsPage(
 
     val open = focus.openIn(rails)
     val item = rails[open].items[focus.cardIn(rails[open])]
+    var topItem by remember { mutableStateOf(item) }
+    LaunchedEffect(item) {
+        withFrameNanos { topItem = item }
+    }
     val landed = remember(item.key) { SystemClock.uptimeMillis() }
+    var settledOpen by remember { mutableIntStateOf(open) }
 
     fun CoroutineScope.prefetchPicture(key: String) {
         val path = heroes[key]?.backdropPath ?: return
@@ -132,6 +139,7 @@ fun HomeRowsPage(
         prefetchPicture(item.key)
         delay(PICTURE_REST_MS)
         restedKey = item.key
+        settledOpen = focus.openIn(currentRails)
         delay(FOCUS_REST_MS - PICTURE_REST_MS)
         if (heroes[item.key]?.logoPending != false) {
             heroes[item.key] = heroFor(item)
@@ -188,7 +196,7 @@ fun HomeRowsPage(
         },
     ) {
         if (top != null) {
-            top(item)
+            top(if (SpeedExperiments.fixD1) topItem else item)
         } else {
             HeroPicture(item.key, if (restedKey == item.key) heroes[item.key] else null, landed, Modifier.align(Alignment.TopEnd))
             Words(heroes[item.key] ?: heroOf(item), item.key, landed)
@@ -214,7 +222,13 @@ fun HomeRowsPage(
                         }
                     },
             ) {
-                for (row in (open - 1).coerceAtLeast(0)..(open + 2).coerceAtMost(rails.lastIndex)) {
+                val rows = if (SpeedExperiments.fixD2) {
+                    val near = settledOpen.coerceIn(open - 1, open + 1)
+                    (minOf(open, near) - 1).coerceAtLeast(0)..(maxOf(open, near) + 2).coerceAtMost(rails.lastIndex)
+                } else {
+                    (open - 1).coerceAtLeast(0)..(open + 2).coerceAtMost(rails.lastIndex)
+                }
+                for (row in rows) {
                     val rail = rails[row]
                     key(rail.key) { HomeRow(rail, row, open, focus.cardIn(rail), requester, library, onOpen, onChanged, rowTitle) }
                 }
@@ -283,9 +297,26 @@ private fun HomeRow(
     // No condition inside the loop: an `if … continue` there gives every pass its own group, so `key` can no longer move a
     // card when the window's first card changes, and every Left or Right press rebuilt the whole row (45 ms frames).
     val last = if (complete) window.last else window.first + built - 1
-    for (index in window.first..last) {
-        val item = rail.items[index]
-        key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, inSight) }
+    if (SpeedExperiments.fixC) {
+        val rowLayer = remember(top, fade, openness, row, open) {
+            Modifier.fillMaxWidth().height(224.dp).graphicsLayer {
+                translationY = (top.value + EDGE).dp.roundToPx().toFloat()
+                val a = fade.value * (0.55f + 0.45f * openness.value)
+                alpha = a
+                compositingStrategy = if (a > 0f && a < 1f && row - open in 0..1) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
+        }
+        Box(rowLayer) {
+            for (index in window.first..last) {
+                val item = rail.items[index]
+                key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, inSight, inRowLayer = true) }
+            }
+        }
+    } else {
+        for (index in window.first..last) {
+            val item = rail.items[index]
+            key(item.key) { HomeCard(item, index, isOpen && index == card, openness, slideOpen, slideClosed, top, fade, requester, library, onOpen, onChanged, inSight, inRowLayer = false) }
+        }
     }
 }
 
@@ -305,15 +336,28 @@ private fun HomeCard(
     onOpen: (RailItem) -> Unit,
     onChanged: () -> Unit,
     inSight: Boolean,
+    inRowLayer: Boolean,
 ) {
     // Positions are layer translations in whole pixels. The hold-OK list reads the card's window bounds when it opens, and those include the translation.
-    val placed = remember(index, openness, slideOpen, slideClosed, top, fade) {
-        Modifier.rowPlaced(
-            x = { cardOffset(index, openness, slideOpen, slideClosed, top).first },
-            y = { cardOffset(index, openness, slideOpen, slideClosed, top).second },
-            scale = { CLOSED_SCALE + (1f - CLOSED_SCALE) * openness.value },
-            alpha = { fade.value * (0.55f + 0.45f * openness.value) },
-        )
+    // With [inRowLayer], the row's layer carries the alpha and the row's top, and this layer only the rest of the place.
+    val placed = remember(index, openness, slideOpen, slideClosed, top, fade, inRowLayer) {
+        if (inRowLayer) {
+            Modifier.rowPlaced(
+                x = { cardOffset(index, openness, slideOpen, slideClosed, top).first },
+                y = { cardOffset(index, openness, slideOpen, slideClosed, top).second },
+                scale = { CLOSED_SCALE + (1f - CLOSED_SCALE) * openness.value },
+                alpha = { 1f },
+                originY = { top.value + EDGE },
+                clip = { fade.value * (0.55f + 0.45f * openness.value) < 1f },
+            )
+        } else {
+            Modifier.rowPlaced(
+                x = { cardOffset(index, openness, slideOpen, slideClosed, top).first },
+                y = { cardOffset(index, openness, slideOpen, slideClosed, top).second },
+                scale = { CLOSED_SCALE + (1f - CLOSED_SCALE) * openness.value },
+                alpha = { fade.value * (0.55f + 0.45f * openness.value) },
+            )
+        }
     }
         // Only the open row's remembered card can take focus, so focus coming from the side menu lands on it.
         .then(if (focusable) Modifier.focusRequester(requester) else Modifier.focusProperties { canFocus = false })
@@ -334,9 +378,17 @@ private const val EDGE = 36f
 
 /**
  * A row's title or card, moved to [x], [y] in the rows' area (dp, set down on whole pixels), drawn at [scale] from its top
- * left and at [alpha]. The rows' area fades the top [EDGE] dp while rows move.
+ * left and at [alpha]. The rows' area fades the top [EDGE] dp while rows move. A card inside its row's layer, which
+ * carries the alpha and the row's top, passes that top as [originY] and is clipped to its own edge while [clip] is true.
  */
-private fun Modifier.rowPlaced(x: () -> Float, y: () -> Float, scale: () -> Float = { 1f }, alpha: () -> Float): Modifier =
+private fun Modifier.rowPlaced(
+    x: () -> Float,
+    y: () -> Float,
+    scale: () -> Float = { 1f },
+    alpha: () -> Float,
+    originY: () -> Float = { 0f },
+    clip: () -> Boolean = { false },
+): Modifier =
     graphicsLayer {
         val s = scale()
         scaleX = s
@@ -344,7 +396,8 @@ private fun Modifier.rowPlaced(x: () -> Float, y: () -> Float, scale: () -> Floa
         transformOrigin = TransformOrigin(0f, 0f)
         this.alpha = alpha()
         translationX = x().dp.roundToPx().toFloat()
-        translationY = y().dp.roundToPx().toFloat()
+        translationY = (y().dp.roundToPx() - originY().dp.roundToPx()).toFloat()
+        this.clip = clip()
     }
 
 /** How long focus must rest on a card before its picture may fade in; the fallback read waits the full [FOCUS_REST_MS]. */
