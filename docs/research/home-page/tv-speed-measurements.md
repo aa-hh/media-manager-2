@@ -145,6 +145,33 @@ Another session measured 11d589e with 36 quick D-pad presses on Home, not the se
 - Side menu: p90 32 ms, so 1 frame in 10 takes about two screen refreshes while the menu slides, with about 6 frames over 33 ms per run. Every build has p90 31 or 32 except ec2da91 `speed` (22).
 - Home, 6 UP: p99 33 ms, with one of six runs at 53.
 
+## Four row fixes tried and dropped (fc065e2, 5 Dec 2026)
+
+A diagnosis of the Discover split proposed four changes to `HomeRows.kt` and `ServerImage.kt`: A, a poster's fade-in drawn without its own buffer; C, one buffer per faded row instead of one per card; D1, Discover's top switching to the new card one frame after the press; D2, the row that leaves the composed range dropped after focus rests instead of on the press. One signed build carried all four, each switchable off on the TV (`setprop debug.mm2.exp noA,noC,noD1,noD2`, then a restart), so every row below comes from the same installed app, `speed-profile` from `install-dm`. Medians of 6 Discover runs and 3 Home runs.
+
+| Sequence (p50 / p90 / p99 / over 33) | All four off (= 5df3dd9) | All four on | All on but C |
+|---|---|---|---|
+| Discover, 4 DOWN | 18 / 26 / 35 / 4.5 | 22 / 29 / 36 / 5.5 | 19 / 26 / 33 / 2 |
+| Discover, 4 UP | 17 / 28 / 34 / 2.5 | 27 / 30 / 37 / 4.5 | 18 / 26 / 32 / 1 |
+| Home, 6 DOWN | 16 / 22 / 32 / 0 | 19 / 24 / 32 / 1 | not run |
+| Home, 6 UP | 16 / 23 / 30 / 0 | 19 / 24 / 53 / 2 | not run |
+| Home, side menu x10 | 23 / 32 / 38 / 7 | 19 / 32 / 36 / 6 | not run |
+
+Turning A, D1 or D2 off alone left Discover within the spread of the all-on runs. C made Up/Down slower and was also the only fix that changed pixels: at rest on Home, 2.5% of pixels in the faded row under the open one moved by one colour level and 23 to 64 by up to 22 levels (two screenshots of the same setting differ by 0 pixels). No fix earned its place, so all four were reverted.
+
+What the screen shows: in every run of every setting, 114 to 118 of the 119 frames Android keeps per run reached the screen exactly one refresh apart. The fast and slow groups differ in delay, not smoothness: a frame reaches the screen 70 ms after its start in a fast run and 86 ms in a slow one, one refresh later. With all four fixes on, 6 of 12 Discover runs were in the later group; with C off, 2 of 12; with all off, 1 of 12. The side menu's p90 of 32 ms is the same kind of delay; its longer gaps are the pauses between presses. gfxinfo's p50 and p90 count that delay as frame time, so "p90 under 16.7 ms" cannot be met on this TV even when no frame is dropped; janky % and the 50 ms ceiling are the useful limits.
+
+Compiled against uncompiled on the same build (fixes off; compiled: medians of 6 Discover and 3 Home runs, uncompiled: 3 each; `compile -m verify -f`, then `compile -m speed-profile -f` to restore):
+
+| Sequence (janky % / p90 / p99 / over 50) | `speed-profile` | `verify` |
+|---|---|---|
+| Home, 6 DOWN | 1.52 / 22 / 32 / 0 | 19.17 / 65 / 81 / 40 |
+| Home, 12 RIGHT | 1.03 / 15 / 23 / 0 | 6.22 / 36 / 61 / 16 |
+| Discover, 4 DOWN | 1.41 / 26 / 35 / 0 | 21.17 / 65 / 81 / 32 |
+| Discover, 12 RIGHT | 1.04 / 19.5 / 30.5 / 0 | 8.83 / 53 / 73 / 43 |
+
+Cold start: `speed-profile` 480 ms TotalTime (477, 480, 482), 501 WaitTime; `verify` 473 (633, 462, 473), 482. As on ec2da91, starting the app barely depends on compile state after the first launch; moving around does.
+
 ## How to re-run
 
 ```sh
