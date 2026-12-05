@@ -35,12 +35,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
@@ -71,10 +71,10 @@ import kotlinx.coroutines.delay
 data class Summary(val text: String?, val backdropPath: String?)
 
 /** How long focus must rest on a card before the top of the page follows it, so moving along a row doesn't flash pictures. */
-private const val FOCUS_REST_MS = 300L
+internal const val FOCUS_REST_MS = 300L
 
 /**
- * Home and Discover (T03d A1, T03a A1 and A6): the focused card's backdrop and summary at the top, then [rails] of cards.
+ * Discover (T03a A1): the focused card's backdrop and summary at the top, then [rails] of cards.
  * Only the first row drives the top: it follows focus there once it rests ~300 ms and crossfades over 150 ms; [summaryFor]
  * supplies the summary and backdrop (a title's detail read, for library cards) and each answer is kept. The moment focus
  * moves to a lower row the backdrop and summary start fading out, before the rows finish scrolling up, so a lower row
@@ -112,12 +112,13 @@ fun RailsPage(
         if (rails.isNotEmpty() && !focusPlaced) focusPlaced = runCatching { firstCard.requestFocus() }.isSuccess
     }
 
-    val topAlpha by animateFloatAsState(if (focusedRail <= 0) 1f else 0f, tween(150), label = "top")
+    // Read in the two layers below, not here, so the fade recomposes nothing.
+    val topAlpha = animateFloatAsState(if (focusedRail <= 0) 1f else 0f, tween(150), label = "top")
     val current = shown
     val summary = current?.let { summaries[it.key] }
 
     Box(modifier.fillMaxSize().background(Tokens.background)) {
-        Backdrop(BackdropScrim.Browse, Modifier.alpha(topAlpha)) {
+        Backdrop(BackdropScrim.Browse, Modifier.graphicsLayer { alpha = topAlpha.value; clip = alpha != 1f }) {
             Crossfade(summary?.backdropPath, animationSpec = tween(150), label = "backdrop picture") { path ->
                 ServerImage(path, Modifier.fillMaxSize())
             }
@@ -128,7 +129,7 @@ fun RailsPage(
             item(key = "summary") {
                 Box(Modifier.fillMaxWidth().height(288.dp)) {
                     if (current != null) {
-                        TitleSummary(overline(current), nameOf(current), summary?.text, Modifier.padding(start = 120.dp, top = 110.dp).alpha(topAlpha))
+                        TitleSummary(overline(current), nameOf(current), summary?.text, Modifier.padding(start = 120.dp, top = 110.dp).graphicsLayer { alpha = topAlpha.value; clip = alpha != 1f })
                     }
                 }
             }
@@ -206,7 +207,17 @@ private fun nameOf(item: RailItem) = when (item) {
 }
 
 @Composable
-private fun RailCard(item: RailItem, library: LibraryApi, onOpen: () -> Unit, onChanged: () -> Unit, modifier: Modifier) {
+internal fun RailCard(
+    item: RailItem,
+    library: LibraryApi,
+    onOpen: () -> Unit,
+    onChanged: () -> Unit,
+    modifier: Modifier,
+    width: Dp = 104.dp,
+    caption: Boolean = true,
+    // See ServerImage's fadeIn: null keeps the loader's fade.
+    fadeIn: (() -> Boolean)? = null,
+) {
     when (item) {
         is RailItem.Title -> {
             val title = item.title
@@ -217,23 +228,36 @@ private fun RailCard(item: RailItem, library: LibraryApi, onOpen: () -> Unit, on
                 subtitle = item.subtitle,
                 onClick = onOpen,
                 modifier = modifier,
-                width = 104.dp,
+                width = width,
                 actionTarget = CardActionTarget(title.service, title.id, heading, watched, title.monitored, item.inContinueWatching),
                 library = library,
                 onActionDone = { onChanged() },
                 played = watched && !item.inContinueWatching,
                 unwatched = if (item.inContinueWatching) 0 else unwatched(title.watch),
                 watchProgress = item.progress,
-            ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize()) }
+                caption = caption,
+            ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn) }
         }
         is RailItem.Found -> PosterTile(
             title = item.result.title,
             subtitle = item.subtitle,
             onClick = onOpen,
             modifier = modifier,
-            width = 104.dp,
-        ) { ServerImage(item.result.posterUrl, Modifier.fillMaxSize()) }
-        is RailItem.PlexList -> PlaylistTile(item, library, onOpen, modifier)
+            width = width,
+            caption = caption,
+        ) { ServerImage(item.result.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn) }
+        is RailItem.PlexList -> if (caption) {
+            PlaylistTile(item, library, onOpen, modifier)
+        } else {
+            PosterTile(
+                title = item.playlist.title,
+                subtitle = null,
+                onClick = onOpen,
+                modifier = modifier,
+                width = width,
+                caption = false,
+            ) { ServerImage(library.playlistCollage(item.playlist.id).encodedPath, Modifier.fillMaxSize(), fadeIn = fadeIn) }
+        }
     }
 }
 

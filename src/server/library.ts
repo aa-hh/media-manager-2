@@ -14,7 +14,6 @@ import {
   type Series,
 } from './services/arr.js';
 import type { Subject } from './problems.js';
-import { heroUrl } from './backdrops.js';
 import { lookupTitle, thumbnail } from './search.js';
 import { notConfigured } from './services/arr/result.js';
 import type { SecondVersionRow, TrackedHitAndRun } from './secondVersionRows.js';
@@ -96,6 +95,8 @@ export type SeriesDetail = {
   posterUrl: string | null;
   smallPosterUrl: string | null;
   backdropUrl: string | null;
+  heroBackdropUrl: string | null;
+  logoUrl: string | null;
   rating: number | null;
   ratingVotes: number | null;
   ratingsBySite: RatingsBySite;
@@ -145,6 +146,8 @@ export type MovieDetail = {
   posterUrl: string | null;
   smallPosterUrl: string | null;
   backdropUrl: string | null;
+  heroBackdropUrl: string | null;
+  logoUrl: string | null;
   // Kept until the client reads ratings instead.
   rating: number | null;
   ratings: Ratings;
@@ -364,6 +367,8 @@ const seriesDetail = (record: Series, extras: { profiles?: unknown; tags?: unkno
   posterUrl: imageUrl(record.images, 'poster'),
   smallPosterUrl: smallPosterUrl(record.images),
   backdropUrl: imageUrl(record.images, 'fanart'),
+  heroBackdropUrl: imageUrl(record.images, 'fanart'),
+  logoUrl: null,
   rating: record.rating,
   ratingVotes: record.ratingVotes,
   ratingsBySite: extras.ratingsBySite,
@@ -401,6 +406,8 @@ const movieDetail = (record: Movie, extras: { profiles?: unknown; tags?: unknown
   posterUrl: imageUrl(record.images, 'poster'),
   smallPosterUrl: smallPosterUrl(record.images),
   backdropUrl: imageUrl(record.images, 'fanart'),
+  heroBackdropUrl: imageUrl(record.images, 'fanart'),
+  logoUrl: null,
   rating: record.rating,
   ratings: record.ratings,
   keywords: record.keywords,
@@ -521,12 +528,13 @@ export const createLibrary = (
   store: TitleStore,
   mdblist?: Pick<Mdblist, 'showRatings'>,
   tvdbIdOf?: (tmdbId: number) => Promise<ArrResult<number | null>>,
-  backdropOf?: (type: 'tv' | 'movie', ids: { tmdbId: number | null; tvdbId: number | null }) => Promise<string | null>,
+  backdropOf?: (type: 'tv' | 'movie', ids: { tmdbId: number | null; tvdbId: number | null }) => Promise<{ backdropUrl: string | null; heroBackdropUrl: string | null }>,
   trackedHitAndRun: TrackedRows = () => [],
   chipsOf?: (type: 'tv' | 'movie', tmdbId: number) => Promise<TmdbChips>,
   watchStatus?: WatchStatus,
   // Told of each episode or movie search the owner starts, so the scheduler retries it even when it was imported before.
   onOwnerSearch: (subjects: Subject[]) => void = () => {},
+  logoOf?: (type: 'tv' | 'movie', ids: { tmdbId: number | null; tvdbId: number | null }, ratingKey: string | null) => Promise<string | null>,
   seasonHeroes?: (ids: { tvdbId: number | null; tmdbId: number | null }) => Array<{ seasonNumber: number; url: string }>,
   // The show's saved TMDB backdrops, answered at once: empty until TMDB's details are saved.
   fanArtOf?: (tmdbId: number) => Promise<string[]>,
@@ -535,9 +543,15 @@ export const createLibrary = (
     chipsOf === undefined || record.tmdbId === null ? Promise.resolve(null) : chipsOf(type, record.tmdbId)
   );
   // The chosen backdrop source (TMDB unless set) beats Sonarr's TVDB fanart and Radarr's older copy; fanart stays the fallback.
-  const backdropUrl = async (type: 'tv' | 'movie', record: Series | Movie) => (
-    (backdropOf === undefined ? null : await backdropOf(type, { tmdbId: record.tmdbId, tvdbId: 'tvdbId' in record ? record.tvdbId : null }))
-      ?? imageUrl(record.images, 'fanart')
+  const backdrops = async (type: 'tv' | 'movie', record: Series | Movie) => {
+    const chosen = backdropOf === undefined ? undefined : await backdropOf(type, { tmdbId: record.tmdbId, tvdbId: 'tvdbId' in record ? record.tvdbId : null });
+    const fanart = imageUrl(record.images, 'fanart');
+    return { backdropUrl: chosen?.backdropUrl ?? fanart, heroBackdropUrl: chosen?.heroBackdropUrl ?? fanart };
+  };
+  const logo = (type: 'tv' | 'movie', record: Series | Movie, watch: SeriesWatch | MovieWatch) => (
+    logoOf === undefined
+      ? Promise.resolve(null)
+      : logoOf(type, { tmdbId: record.tmdbId, tvdbId: 'tvdbId' in record ? record.tvdbId : null }, watch?.kind === 'ok' ? watch.ratingKey : null)
   );
   // Plex's own title logo first, then the clearlogo Sonarr or Radarr hold; empty when neither exists.
   const logoUrls = (watch: SeriesWatch | MovieWatch, record: Series | Movie): string[] => [
@@ -642,7 +656,7 @@ export const createLibrary = (
         services.sonarr.episodes(id, { withFiles: true }).then(fromArr),
         optional('sonarr', '/api/v3/qualityprofile'),
         optional('sonarr', '/api/v3/tag'),
-        read.then((found) => (found.kind === 'ok' ? backdropUrl('tv', found.value) : null)),
+        read.then((found) => (found.kind === 'ok' ? backdrops('tv', found.value) : null)),
         read.then((found) => (found.kind === 'ok' ? chips('tv', found.value) : null)),
       ]);
       if (record.kind !== 'ok') return record;
@@ -652,6 +666,7 @@ export const createLibrary = (
         showRatings(record.value),
         watchStatus === undefined ? { kind: 'off' as const } : watchStatus.forSeries(record.value, episodes.value),
       ]);
+      const logoUrl = await logo('tv', record.value, watch);
       const showDetail = seriesDetail(record.value, { profiles, tags, episodes: episodes.value, owned: true, ratingsBySite, chips: tmdbChips });
       const seasonPictures = seasonHeroes?.({ tvdbId: record.value.tvdbId, tmdbId: record.value.tmdbId }) ?? [];
       const fanArtUrls = fanArtOf === undefined || record.value.tmdbId === null ? [] : await fanArtOf(record.value.tmdbId);
@@ -661,11 +676,12 @@ export const createLibrary = (
           ...showDetail,
           seasons: showDetail.seasons.map((season) => ({
             ...season,
-            heroUrl: seasonPictures.find((picture) => picture.seasonNumber === season.seasonNumber)?.url ?? heroUrl(backdrop),
+            heroUrl: seasonPictures.find((picture) => picture.seasonNumber === season.seasonNumber)?.url ?? backdrop?.heroBackdropUrl ?? null,
           })),
           logoUrls: logoUrls(watch, record.value),
+          ...backdrop,
+          logoUrl,
           fanArtUrls: fanArtUrls.map((path) => `/api/images/tmdb/w1280/${path.replace(/^\//, '')}`),
-          backdropUrl: backdrop,
           secondVersions: versionRows({ service: 'sonarr', seriesId: id }),
           trackedHitAndRun: trackedHitAndRun({ service: 'sonarr', seriesId: id }),
           watch,
@@ -681,17 +697,19 @@ export const createLibrary = (
         optional('radarr', '/api/v3/qualityprofile'),
         optional('radarr', '/api/v3/tag'),
         services.radarr.credits(id),
-        read.then((found) => (found.kind === 'ok' ? backdropUrl('movie', found.value) : null)),
+        read.then((found) => (found.kind === 'ok' ? backdrops('movie', found.value) : null)),
         read.then((found) => (found.kind === 'ok' ? chips('movie', found.value) : null)),
       ]);
       if (record.kind !== 'ok') return record;
       const watch = watchStatus === undefined ? { kind: 'off' as const } : await watchStatus.forMovie(record.value);
+      const logoUrl = await logo('movie', record.value, watch);
       return {
         kind: 'ok',
         value: {
           ...movieDetail(record.value, { profiles, tags, owned: true, chips: tmdbChips }),
-          backdropUrl: backdrop,
-          heroUrl: heroUrl(backdrop),
+          ...backdrop,
+          heroUrl: backdrop?.heroBackdropUrl ?? null,
+          logoUrl,
           logoUrls: logoUrls(watch, record.value),
           credits: creditList(credits.kind === 'ok' ? credits.value : []),
           secondVersions: versionRows({ service: 'radarr', movieId: id }),
@@ -708,12 +726,12 @@ export const createLibrary = (
       const show = service === 'sonarr' ? parseSeries(found.value) : null;
       const movie = service === 'radarr' ? parseMovie(found.value) : null;
       if (show !== null) {
-        const [ratingsBySite, backdrop, tmdbChips] = await Promise.all([showRatings(show), backdropUrl('tv', show), chips('tv', show)]);
-        return { kind: 'ok', value: { ...seriesDetail(show, { owned: false, ratingsBySite, chips: tmdbChips }), backdropUrl: backdrop } };
+        const [ratingsBySite, backdrop, tmdbChips] = await Promise.all([showRatings(show), backdrops('tv', show), chips('tv', show)]);
+        return { kind: 'ok', value: { ...seriesDetail(show, { owned: false, ratingsBySite, chips: tmdbChips }), ...backdrop } };
       }
       if (movie === null) return { kind: 'not_found' };
-      const [backdrop, tmdbChips] = await Promise.all([backdropUrl('movie', movie), chips('movie', movie)]);
-      return { kind: 'ok', value: { ...movieDetail(movie, { owned: false, chips: tmdbChips }), backdropUrl: backdrop } };
+      const [backdrop, tmdbChips] = await Promise.all([backdrops('movie', movie), chips('movie', movie)]);
+      return { kind: 'ok', value: { ...movieDetail(movie, { owned: false, chips: tmdbChips }), ...backdrop } };
     },
 
     // Discover cards know a show only by its TMDB id; Sonarr looks shows up by TVDB id.
