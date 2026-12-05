@@ -29,7 +29,7 @@ class LibraryPlaybackTest {
 
     private fun reply(body: String, code: Int = 200) = server.enqueue(MockResponse().setResponseCode(code).setBody(body))
 
-    // The Home rails read these fields from the titles reply (src/server/watchStatus.ts); renaming one turns this red.
+    // The Home rails and the Films and TV pages read these fields from the titles reply (src/server/watchStatus.ts); renaming one turns this red.
     @Test
     fun theTitlesReplyFeedsTheHomeRails() = runTest {
         reply("""{"titles":[{"type":"tv","service":"sonarr","id":7,"title":"Slow Horses","year":2022,"added":null,"monitored":true,
@@ -45,6 +45,8 @@ class LibraryPlaybackTest {
         assertEquals(TitleWatch("show", "55", leafCount = 6, viewedLeafCount = 2), titles.titles.single().watch)
         assertEquals(EpisodeRef(1, 2, "Hello"), titles.watch.continueWatching.single().episode)
         assertEquals(listOf(RecentlyAddedItem("sonarr", 7, 1_700_000_000_000)), titles.watch.recentlyAddedTv)
+        assertEquals("continuing", titles.titles.single().status)
+        assertEquals("not_configured", titles.services?.radarr?.kind)
     }
 
     // Plex off or down is a kind, not a failure, so Home still shows the library; failing to decode it turns this red.
@@ -98,6 +100,29 @@ class LibraryPlaybackTest {
         } catch (expected: IllegalArgumentException) {
         }
         assertEquals("$origin/api/images/plex/playlist/900", library.playlistCollage("900").toString())
+    }
+
+    // Home's top comes from one heroes read keyed by card; renaming a field, changing the query, or dropping the key check
+    // (so a bad key or 301 keys reach the server, which answers 400) turns this red.
+    @Test
+    fun theHeroesReadAsksForEveryCardInOneQuery() = runTest {
+        reply("""{"heroes":{"sonarr:7":{"overview":"Spies.","genre":"Drama","runtime":50,"heroBackdropUrl":"/api/images/h.jpg",
+            "logoUrl":"/api/images/l.png","logo":"ready"},"movie:603":{"overview":null,"genre":null,"runtime":null,
+            "heroBackdropUrl":null,"logoUrl":null,"logo":"loading"}}}""")
+        val heroes = (library.heroes(listOf("sonarr:7", "movie:603")) as ApiResult.Ok).value.heroes
+        val url = server.takeRequest().requestUrl!!
+        assertEquals("/api/library/heroes", url.encodedPath)
+        assertEquals("sonarr:7,movie:603", url.queryParameter("items"))
+        assertEquals(HeroAnswer("Spies.", "Drama", 50, "/api/images/h.jpg", "/api/images/l.png", "ready"), heroes["sonarr:7"])
+        assertEquals(HeroAnswer(logo = "loading"), heroes["movie:603"])
+        for (bad in listOf(listOf("list:5"), listOf("sonarr:0"), List(301) { "tv:${it + 1}" }, emptyList())) {
+            try {
+                library.heroes(bad)
+                fail("a bad heroes read was sent")
+            } catch (expected: IllegalArgumentException) {
+            }
+        }
+        assertEquals(1, server.requestCount)
     }
 
     // The T23 routes take exactly these bodies; a different one is a 400 from the server, which turns this red.

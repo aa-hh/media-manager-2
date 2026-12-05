@@ -125,6 +125,30 @@ class DownloadsModelTest {
         assertEquals("delayed" to null, delayed?.word to delayed?.percent)
     }
 
+    // Counting an episode once per queue entry and grab, counting one that is not in rTorrent yet, or dropping a film that
+    // is only queued turns this red.
+    @Test
+    fun aTitlesDownloadsCountEachEpisodeOnce() {
+        val grab = Grab(hash, "sonarr", episodeIds = listOf(11, 12), seriesId = 5)
+        val queued = item(service = "sonarr", queueId = 3, movieId = null, episodeId = 11).copy(seriesId = 5)
+        val one = Snapshot(torrents = listOf(torrent()), queue = listOf(queued), grabs = listOf(grab))
+        assertEquals(mapOf(5 to ShowDownloading(2, 40)), titleDownloads(one).shows)
+
+        val otherHash = "EF".repeat(20)
+        val two = one.copy(
+            torrents = one.torrents + torrent(hash = otherHash, completedBytes = 800),
+            grabs = one.grabs + Grab(otherHash, "sonarr", episodeIds = listOf(14), seriesId = 5),
+        )
+        assertEquals(mapOf(5 to ShowDownloading(3, 53)), titleDownloads(two).shows)
+        val delayed = item(service = "sonarr", queueId = 4, downloadId = null, movieId = null, episodeId = 13, status = "delay").copy(seriesId = 5)
+        assertEquals(mapOf(5 to ShowDownloading(3, 53)), titleDownloads(two.copy(queue = two.queue + delayed)).shows)
+
+        assertEquals(mapOf(7 to 40), titleDownloads(Snapshot(torrents = listOf(torrent()), queue = listOf(item()))).films)
+        val films = titleDownloads(Snapshot(queue = listOf(item(queueId = 6, downloadId = null, movieId = 8, status = "delay")))).films
+        assertEquals(true, films.containsKey(8))
+        assertNull(films[8])
+    }
+
     // Counting a finished, paused or gone torrent in the side menu's ring, or missing an open stalled problem, turns this red.
     @Test
     fun theSideMenuRingSumsOnlyRunningDownloadsAndMarksAStall() {

@@ -573,6 +573,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
 **T16b · TV and Films pages** (T16 split, 31 Oct)
 - **Files:** the stubs for those frames.
 - **What:** From S4d. One grid page used twice, for shows and for films, with the tabs All, Continue watching, Unwatched, Missing, Downloading. All but Downloading filter `/api/library/titles`; Downloading reads T26. Per-tab empty text as the interactions doc. Cards as T16a.
+- **As built (Dec 2026):** `ui/screens/LibraryScreen.kt` is the page and its states, and keeps the last reply in memory so coming back from a title is instant; `ui/components/PosterGrid.kt` is the grid, reusable with other cards; `ui/browse/LibraryTabs.kt` holds the tab rules, ported from `src/client/library/grid.ts`; `ui/components/Offline.kt` is T03d C1 inside the page. OK picks a tab. No text under cards (owner, 4 Dec). The interactions doc is not in the repo, so every empty-tab wording except T03d C5's was written for this task.
 - **Kind:** new-code · **Depends on:** T13b, T08, T23, T26, S4d
 - **Model:** Sonnet 5.5. **Effort:** medium.
 - **Verify:** build green; S6b.
