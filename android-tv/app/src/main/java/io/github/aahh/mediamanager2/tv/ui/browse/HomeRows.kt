@@ -235,8 +235,10 @@ private fun HomeRow(
             built = Int.MAX_VALUE
             return@LaunchedEffect
         }
-        // One card a frame from the start: 11 to 14 frames, so the row is usually complete before the next Up or Down
-        // (240 ms); if not, the cards left are the right-hand ones, out of sight, built at once when the row moves.
+        // Start after the 220 ms slide: building cards during it cost 5 to 8 ms a slide frame (measured on the Streamer,
+        // 5 Dec: building from the start took Discover 4 UP from 17 to 28 ms a frame). A key held down moves a row before
+        // it is complete, and the rest is built at once in that slide's first frame.
+        delay(220)
         while (built < window.count()) {
             withFrameNanos { }
             built += CARDS_PER_FRAME
@@ -304,7 +306,7 @@ private fun HomeCard(
 private const val CLOSED_SCALE = 90f / 112f
 
 /** How many cards a row composed out of sight adds per frame. */
-private const val CARDS_PER_FRAME = 1
+private const val CARDS_PER_FRAME = 2
 
 /** The soft top edge of the rows' area, in dp: it ends where the open row's title starts, 206 down the page. */
 private const val EDGE = 36f
