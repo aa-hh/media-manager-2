@@ -30,9 +30,9 @@ import io.github.aahh.mediamanager2.tv.ui.Tokens
  * 8 in from the poster's left and top.
  */
 @Composable
-fun DownloadingTag(percent: Int, modifier: Modifier = Modifier) {
+fun DownloadingTag(percent: Int, modifier: Modifier = Modifier, word: String = "Downloading") {
     val text = buildAnnotatedString {
-        append("Downloading ")
+        append("$word ")
         withStyle(SpanStyle(fontFamily = Fonts.data, fontWeight = TvText.number(14).fontWeight, fontSize = TvText.number(14).fontSize)) {
             append("${percent.coerceIn(0, 100)}%")
         }

@@ -72,8 +72,8 @@ fun downloadItems(snapshot: Snapshot, titles: Map<String, DownloadTitle>, search
     val torrents = snapshot.torrents.filter { it.goneAt == null }.associateBy { it.hash }
     val ranked = mutableListOf<Ranked>()
     for (row in buildRows(snapshot)) {
-        val attention = needsAttention(row, grabHashes)
-        if (row.key.startsWith("problem:") && !attention) continue
+        val state = downloadState(row, grabHashes)
+        if (row.key.startsWith("problem:") && state == null) continue
         val t = if (row.key.startsWith("torrent:")) torrents[row.key.removePrefix("torrent:")] else null
         val g = when {
             t != null -> grabs[t.hash]
@@ -85,15 +85,15 @@ fun downloadItems(snapshot: Snapshot, titles: Map<String, DownloadTitle>, search
         val start = if (word == "delayed") q?.estimatedCompletion?.let(::parseTime) else null
         val kind = when {
             row.key in searching -> DownloadKind.Searching
-            word == "import blocked" -> DownloadKind.ImportBlocked
-            attention -> DownloadKind.Stalled
-            word == "importing" || word == "waiting to import" -> DownloadKind.Importing
-            word == "seeding" || (word == "error" && row.complete) -> {
+            state == LibraryDownloadState.Blocked -> DownloadKind.ImportBlocked
+            state == LibraryDownloadState.Stalled -> DownloadKind.Stalled
+            state == LibraryDownloadState.Adding -> DownloadKind.Importing
+            state == null -> {
                 val finished = t?.finishedAtSeconds ?: 0
                 if (finished > 0 && now - finished * 1000 < DAY_MS) DownloadKind.Finished else continue
             }
             word == "delayed" -> DownloadKind.Delayed
-            t != null && (word == "downloading" || word == "waiting for peers") -> DownloadKind.Downloading
+            state == LibraryDownloadState.Downloading -> DownloadKind.Downloading
             else -> DownloadKind.Queued
         }
 
@@ -140,11 +140,8 @@ fun downloadItems(snapshot: Snapshot, titles: Map<String, DownloadTitle>, search
         }
         val startsAt = start?.atZoneSameInstant(zone)?.format(HOUR_MINUTE)
         val status = when (kind) {
-            DownloadKind.Stalled -> "Stalled"
-            DownloadKind.ImportBlocked -> "Import blocked"
-            DownloadKind.Importing -> "Importing"
+            DownloadKind.Stalled, DownloadKind.ImportBlocked, DownloadKind.Importing, DownloadKind.Queued -> downloadWord(state, word)!!
             DownloadKind.Searching -> "Searching again"
-            DownloadKind.Queued -> if (word == "paused") "Paused" else "Queued"
             DownloadKind.Delayed -> if (startsAt != null) "Delayed until $startsAt" else "Delayed"
             DownloadKind.Finished -> if (t?.started == true) "Seeding" else "Done"
             DownloadKind.Downloading -> if (minutes != null) "" else "Waiting for peers"
@@ -279,7 +276,8 @@ fun headingSentence(items: List<DownloadItem>): HeadingSentence {
     } else {
         val waiting = listOfNotNull(
             count(DownloadKind.Importing).takeIf { it > 0 }?.let { "$it importing" },
-            count(DownloadKind.Queued, DownloadKind.Searching).takeIf { it > 0 }?.let { "$it queued" },
+            (count(DownloadKind.Searching) + items.count { it.kind == DownloadKind.Queued && it.status != "Paused" })
+                .takeIf { it > 0 }?.let { "$it queued" },
             count(DownloadKind.Delayed).takeIf { it > 0 }?.let { "$it delayed" },
         )
         if (waiting.isEmpty()) "Nothing downloading." else "Nothing downloading. ${waiting.joinToString(", ")}."

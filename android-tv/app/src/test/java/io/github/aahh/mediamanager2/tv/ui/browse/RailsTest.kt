@@ -360,7 +360,7 @@ class RailsTest {
                 continueWatching = listOf(ContinueWatchingItem("sonarr", 1, viewOffsetMs = 600_000, durationMs = 2_400_000, episode = EpisodeRef(1, 5))),
             ),
         )
-        val downloads = TitleDownloads(films = mapOf(8 to null), shows = mapOf(2 to ShowDownloading(1, 40)))
+        val downloads = TitleDownloads(films = mapOf(8 to null), shows = mapOf(2 to ShowDownloading(1, 40)), labels = mapOf("sonarr:2" to "Paused"))
 
         val onContinue = libraryCards(titles, "tv", LibraryTab.ContinueWatching, downloads).single().item
         assertTrue(onContinue.inContinueWatching)
@@ -372,6 +372,9 @@ class RailsTest {
         assertEquals(0.25f, shows[0].item.progress)
         assertNull("a title in neither map has no tag", shows[0].downloadingPercent)
         assertEquals(40, shows[1].downloadingPercent)
+        // Reading the tag's word from anywhere but the title's own label turns this red.
+        assertEquals("Paused", shows[1].downloadWord)
+        assertNull(shows[0].downloadWord)
         val films = libraryCards(titles, "movie", LibraryTab.All, downloads)
         assertEquals(0.25f, films[0].item.progress)
         assertEquals("a film not in rTorrent yet shows 0%", 0, films[1].downloadingPercent)

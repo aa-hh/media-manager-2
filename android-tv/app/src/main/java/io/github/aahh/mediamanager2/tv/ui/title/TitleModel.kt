@@ -8,6 +8,7 @@ import io.github.aahh.mediamanager2.tv.api.Season
 import io.github.aahh.mediamanager2.tv.api.SeriesDetail
 import io.github.aahh.mediamanager2.tv.api.SeriesWatch
 import io.github.aahh.mediamanager2.tv.downloads.SubjectProgress
+import io.github.aahh.mediamanager2.tv.downloads.label
 import io.github.aahh.mediamanager2.tv.ui.PlayerRoute
 import io.github.aahh.mediamanager2.tv.ui.components.EpisodeStatus
 import java.time.LocalDate
@@ -110,7 +111,8 @@ fun episodeLine(episode: EpisodeDetail): String = listOfNotNull(
 
 /** The row's status: downloading, then watched, then on disk, then not out yet, else missing. */
 fun episodeStatus(episode: EpisodeDetail, playable: Playable?, live: SubjectProgress?, today: LocalDate): EpisodeStatus {
-    if (live != null) return EpisodeStatus.Downloading(live.percent ?: 0)
+    val label = live?.label
+    if (live != null && label != null) return EpisodeStatus.Downloading(live.percent ?: 0, label)
     if (playable != null && playable.viewCount > 0 && !stoppedPartway(playable.viewOffsetMs, playable.durationMs)) return EpisodeStatus.Ready("Watched")
     if (episode.hasFile) return EpisodeStatus.Ready(episode.file?.quality ?: "On disk")
     val aired = airDate(episode.airDate)

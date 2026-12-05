@@ -220,6 +220,7 @@ internal fun RailCard(
     width: Dp = 104.dp,
     caption: Boolean = true,
     downloadingPercent: Int? = null,
+    downloadingWord: String = "Downloading",
     // How open the card's row is, 0 to 1; only a corner tag uses it, so closed rows show none.
     open: () -> Float = { 1f },
     // See ServerImage's fadeIn: null keeps the loader's fade.
@@ -243,6 +244,7 @@ internal fun RailCard(
                 unwatched = if (item.inContinueWatching) 0 else unwatched(title.watch),
                 watchProgress = item.progress,
                 downloadingPercent = downloadingPercent,
+                downloadingWord = downloadingWord,
                 caption = caption,
             ) { ServerImage(title.smallPosterUrl ?: title.posterUrl, Modifier.fillMaxSize(), fadeIn = fadeIn) }
         }

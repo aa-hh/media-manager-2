@@ -127,7 +127,9 @@ data class Row(
 )
 
 /** What a title page shows for an episode or film: the row's status word and tone, its percent and speed. */
-data class SubjectProgress(val word: String, val tone: String, val percent: Int?, val downRate: Long)
+data class SubjectProgress(val word: String, val tone: String, val percent: Int?, val downRate: Long, val state: LibraryDownloadState?)
+
+val SubjectProgress.label: String? get() = downloadWord(state, word)
 
 private val UNITS = listOf("B", "KB", "MB", "GB", "TB")
 
@@ -332,8 +334,9 @@ fun applyEvent(snapshot: Snapshot, event: LiveEvent): Snapshot = when (event) {
 fun subjectProgress(snapshot: Snapshot, rows: List<Row>): Map<String, SubjectProgress> {
     val byKey = rows.associateBy { it.key }
     val result = LinkedHashMap<String, SubjectProgress>()
+    val grabHashes = snapshot.grabs.map { it.hash }.toSet()
     fun set(key: String, row: Row) {
-        result[key] = SubjectProgress(row.status.word, row.status.tone, row.progress, row.downRate)
+        result[key] = SubjectProgress(row.status.word, row.status.tone, row.progress, row.downRate, downloadState(row, grabHashes))
     }
     for (item in snapshot.queue) {
         val row = item.downloadId?.let { byKey["torrent:$it"] }
@@ -356,41 +359,47 @@ fun subjectProgress(snapshot: Snapshot, rows: List<Row>): Map<String, SubjectPro
 data class ShowDownloading(val episodes: Int, val percent: Int)
 
 /** What the Films and TV pages mark as downloading: films by Radarr id (percent null until rTorrent has it), shows by Sonarr id. */
-data class TitleDownloads(val films: Map<Int, Int?> = emptyMap(), val shows: Map<Int, ShowDownloading> = emptyMap())
+data class TitleDownloads(
+    val films: Map<Int, Int?> = emptyMap(),
+    val shows: Map<Int, ShowDownloading> = emptyMap(),
+    /** The printed word per title, keyed `radarr:<movie id>` and `sonarr:<series id>`; a show takes its most urgent episode's. */
+    val labels: Map<String, String> = emptyMap(),
+)
 
 // `shows` ports downloadingByShow from src/client/library/progress.ts: an episode counts once per show, and only once it
 // has a percent. The web shows only the count; the mean percent is the TV's own figure, so it is not part of the port.
 fun titleDownloads(snapshot: Snapshot): TitleDownloads {
     val progress = subjectProgress(snapshot, buildRows(snapshot))
     val films = LinkedHashMap<Int, Int?>()
+    val labels = LinkedHashMap<String, String>()
     for ((key, value) in progress) {
-        if (key.startsWith("movie:")) films[key.removePrefix("movie:").toInt()] = value.percent
+        if (!key.startsWith("movie:")) continue
+        val id = key.removePrefix("movie:").toInt()
+        films[id] = value.percent
+        value.label?.let { labels["radarr:$id"] = it }
     }
     val episodes = LinkedHashMap<Int, LinkedHashMap<Int, Int>>()
+    val mostUrgent = LinkedHashMap<Int, SubjectProgress>()
     fun add(seriesId: Int?, episodeId: Int?) {
         if (seriesId == null || episodeId == null) return
-        val percent = progress["episode:$episodeId"]?.percent ?: return
+        val value = progress["episode:$episodeId"] ?: return
+        val percent = value.percent ?: return
         episodes.getOrPut(seriesId) { LinkedHashMap() }[episodeId] = percent
+        val state = value.state ?: return
+        val current = mostUrgent[seriesId]?.state
+        if (current == null || state < current) mostUrgent[seriesId] = value
     }
     for (item in snapshot.queue) add(item.seriesId, item.episodeId)
     for (grab in snapshot.grabs) grab.episodeIds.forEach { add(grab.seriesId, it) }
     val shows = episodes.mapValues { (_, percents) -> ShowDownloading(percents.size, percents.values.sum() / percents.size) }
-    return TitleDownloads(films, shows)
+    for ((seriesId, value) in mostUrgent) value.label?.let { labels["sonarr:$seriesId"] = it }
+    return TitleDownloads(films, shows, labels)
 }
 
-// The Library page's own figure, so it is not part of the port: each title's most urgent download state.
+// The one download state every TV page reads, most urgent first; null means not a download any more.
 enum class LibraryDownloadState { Stalled, Blocked, Downloading, Adding, Waiting }
 
 data class LibraryDownload(val state: LibraryDownloadState, val percent: Int?, val episodes: Int)
-
-private fun libraryState(progress: SubjectProgress): LibraryDownloadState? = when {
-    progress.word == "seeding" -> null
-    progress.word == "import blocked" -> LibraryDownloadState.Blocked
-    progress.tone == "risk" && progress.word != "waiting for peers" -> LibraryDownloadState.Stalled
-    progress.word == "importing" || progress.word == "waiting to import" -> LibraryDownloadState.Adding
-    (progress.word == "downloading" || progress.word == "waiting for peers") && progress.percent != null -> LibraryDownloadState.Downloading
-    else -> LibraryDownloadState.Waiting
-}
 
 /** Keyed `radarr:<movie id>` and `sonarr:<series id>`; a title with nothing downloading is left out. */
 fun libraryDownloads(snapshot: Snapshot): Map<String, LibraryDownload> {
@@ -409,7 +418,7 @@ fun libraryDownloads(snapshot: Snapshot): Map<String, LibraryDownload> {
 
     val result = LinkedHashMap<String, LibraryDownload>()
     for ((title, byKey) in subjects) {
-        val kept = byKey.mapNotNull { (key, value) -> libraryState(value)?.let { Triple(key, it, value.percent) } }
+        val kept = byKey.mapNotNull { (key, value) -> value.state?.let { Triple(key, it, value.percent) } }
         val state = kept.minOfOrNull { it.second } ?: continue
         val percents = kept.filter { it.second == state }.mapNotNull { it.third }
         val percent = if (percents.isEmpty()) null else percents.sum() / percents.size
@@ -423,9 +432,10 @@ fun libraryDownloads(snapshot: Snapshot): Map<String, LibraryDownload> {
 data class MenuDownloads(val fraction: Float?, val stalled: Boolean)
 
 /**
- * Whether a row needs the owner: any risk but waiting for peers. A finished torrent that Sonarr and Radarr no longer list
- * is fine whatever its tracker says, as the server never calls a finished torrent stalled. A row of its own for a problem
- * counts only for a stalled problem about a download this app grabbed ([grabHashes]).
+ * Whether a row needs the owner: any risk but waiting for peers. A torrent rTorrent has finished or stopped, that Sonarr
+ * and Radarr no longer list, is not a download any more whatever rTorrent's message says, because the server only calls
+ * a started, unfinished torrent stalled. A row of its own for a problem counts only for a stalled problem about a
+ * download this app grabbed ([grabHashes]).
  */
 fun needsAttention(row: Row, grabHashes: Set<String>): Boolean {
     if (row.key.startsWith("problem:")) {
@@ -433,7 +443,35 @@ fun needsAttention(row: Row, grabHashes: Set<String>): Boolean {
         return problem.kind == "stalled" && problem.hash != null && problem.hash in grabHashes
     }
     return row.status.tone == "risk" && row.status.word != "waiting for peers" &&
-        !(row.status.word == "error" && row.complete && row.queueItem == null)
+        !(row.status.word == "error" && !row.downloading && row.queueItem == null)
+}
+
+/** The one download state every TV page reads; null means not a download any more. */
+fun downloadState(row: Row, grabHashes: Set<String>): LibraryDownloadState? {
+    val word = row.status.word
+    return when {
+        row.key.startsWith("problem:") -> if (needsAttention(row, grabHashes)) LibraryDownloadState.Stalled else null
+        word == "import blocked" -> LibraryDownloadState.Blocked
+        needsAttention(row, grabHashes) -> LibraryDownloadState.Stalled
+        word == "importing" || word == "waiting to import" -> LibraryDownloadState.Adding
+        word == "seeding" || (word == "error" && row.complete) -> null
+        row.downloading && (word == "downloading" || word == "waiting for peers") -> LibraryDownloadState.Downloading
+        else -> LibraryDownloadState.Waiting
+    }
+}
+
+/** The one word every TV page prints for a download's state; [word] is the row's status word. */
+fun downloadWord(state: LibraryDownloadState?, word: String): String? = when (state) {
+    null -> null
+    LibraryDownloadState.Stalled -> "Stalled"
+    LibraryDownloadState.Blocked -> "Import blocked"
+    LibraryDownloadState.Adding -> "Importing"
+    LibraryDownloadState.Downloading -> "Downloading"
+    LibraryDownloadState.Waiting -> when (word) {
+        "paused", "error" -> "Paused"
+        "delayed" -> "Delayed"
+        else -> "Queued"
+    }
 }
 
 fun menuDownloads(snapshot: Snapshot): MenuDownloads {

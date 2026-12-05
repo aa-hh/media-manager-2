@@ -20,8 +20,8 @@ enum class LibraryTab(val label: String) {
 fun libraryTabs(watchKind: String): List<LibraryTab> =
     if (watchKind == "ok") LibraryTab.entries else listOf(LibraryTab.All, LibraryTab.Missing, LibraryTab.Downloading)
 
-/** One grid card: the row item `RailCard` draws, and its downloading tag (null for none). */
-data class LibraryCard(val item: RailItem.Title, val downloadingPercent: Int?)
+/** One grid card: the row item `RailCard` draws, and its downloading tag's percent and word (null for none). */
+data class LibraryCard(val item: RailItem.Title, val downloadingPercent: Int?, val downloadWord: String?)
 
 /** The cards of one tab, for one [type] (`tv` or `movie`): Plex's order on Continue watching, the reply's order elsewhere. */
 fun libraryCards(titles: LibraryTitles, type: String, tab: LibraryTab, downloads: TitleDownloads): List<LibraryCard> {
@@ -48,7 +48,7 @@ fun libraryCards(titles: LibraryTitles, type: String, tab: LibraryTab, downloads
             else -> null
         }
         val item = RailItem.Title(title, subtitle = "", progress = progress, episode = if (onContinue) entry?.episode else null, inContinueWatching = onContinue)
-        LibraryCard(item, downloadingPercent(title, downloads))
+        LibraryCard(item, downloadingPercent(title, downloads), downloads.labels["${title.service}:${title.id}"])
     }
 }
 

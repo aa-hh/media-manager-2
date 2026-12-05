@@ -4,9 +4,11 @@ package io.github.aahh.mediamanager2.tv.ui.browse
 import io.github.aahh.mediamanager2.tv.api.Airing
 import io.github.aahh.mediamanager2.tv.api.FilmPreview
 import io.github.aahh.mediamanager2.tv.api.ShowPreview
+import io.github.aahh.mediamanager2.tv.downloads.LibraryDownloadState
 import io.github.aahh.mediamanager2.tv.downloads.Snapshot
 import io.github.aahh.mediamanager2.tv.downloads.SubjectProgress
 import io.github.aahh.mediamanager2.tv.downloads.buildRows
+import io.github.aahh.mediamanager2.tv.downloads.label
 import io.github.aahh.mediamanager2.tv.downloads.subjectProgress
 import io.github.aahh.mediamanager2.tv.ui.components.RatingSite
 import io.github.aahh.mediamanager2.tv.ui.components.Score
@@ -61,7 +63,7 @@ fun statusLine(item: RailItem.Found, details: DiscoverDetails?, today: LocalDate
     val mark = item.mark
     return when {
         mark?.percent != null && mark.stuck -> StatusLine("Download stuck at", mark.percent, StatusTone.Stalled, facts?.owned)
-        mark?.percent != null -> StatusLine("Downloading", mark.percent, StatusTone.Live, facts?.owned)
+        mark?.percent != null -> StatusLine(mark.word, mark.percent, StatusTone.Live, facts?.owned)
         item.result.libraryId != null -> StatusLine("In your library", rest = facts?.owned)
         facts != null -> StatusLine(facts.status, rest = facts.part)
         else -> null
@@ -155,7 +157,12 @@ fun markedRails(rails: List<Rail>, snapshot: Snapshot?, added: Map<String, Int>)
                 if (item !is RailItem.Found) return@map item
                 val id = item.result.libraryId ?: added[item.key] ?: return@map item.copy(mark = null)
                 val running = if (item.result.type == "tv") showProgress(id, snapshot, progress) else progress["movie:$id"]
-                val mark = if (running?.percent != null && running.word != "seeding") FoundMark(running.percent, running.tone == "risk") else FoundMark()
+                val mark = if (running?.percent != null && running.state != null) {
+                    val stuck = running.state == LibraryDownloadState.Stalled || running.state == LibraryDownloadState.Blocked
+                    FoundMark(running.percent, stuck, running.label!!)
+                } else {
+                    FoundMark()
+                }
                 item.copy(result = item.result.copy(libraryId = id), mark = mark)
             },
         )
@@ -167,7 +174,7 @@ private fun showProgress(seriesId: Int, snapshot: Snapshot?, progress: Map<Strin
     if (snapshot == null) return null
     val episodes = snapshot.queue.filter { it.service == "sonarr" && it.seriesId == seriesId }.mapNotNull { it.episodeId } +
         snapshot.grabs.filter { it.service == "sonarr" && it.seriesId == seriesId }.flatMap { it.episodeIds }
-    return episodes.asSequence().mapNotNull { progress["episode:$it"] }.firstOrNull { it.percent != null && it.word != "seeding" }
+    return episodes.asSequence().mapNotNull { progress["episode:$it"] }.firstOrNull { it.percent != null && it.state != null }
 }
 
 enum class AddControl { Monitor, Profile, Add, Cancel }

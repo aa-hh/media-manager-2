@@ -71,6 +71,7 @@ fun PosterCard(
     unwatched: Int = 0,
     watchProgress: Float? = null,
     downloadingPercent: Int? = null,
+    downloadingWord: String = "Downloading",
     poster: @Composable BoxScope.() -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -95,7 +96,7 @@ fun PosterCard(
         Box(Modifier.fillMaxSize()) {
             poster()
             if (downloadingPercent != null) {
-                DownloadingTag(downloadingPercent, Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 8.dp))
+                DownloadingTag(downloadingPercent, Modifier.align(Alignment.TopStart).padding(start = 6.dp, top = 8.dp), downloadingWord)
             }
             if (played) {
                 WatchMarkPlayed(Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -153,6 +154,7 @@ fun PosterTile(
     unwatched: Int = 0,
     watchProgress: Float? = null,
     downloadingPercent: Int? = null,
+    downloadingWord: String = "Downloading",
     caption: Boolean = true,
     poster: @Composable BoxScope.() -> Unit = {},
 ) {
@@ -170,6 +172,7 @@ fun PosterTile(
             unwatched = unwatched,
             watchProgress = watchProgress,
             downloadingPercent = downloadingPercent,
+            downloadingWord = downloadingWord,
             poster = poster,
         )
         if (caption) {

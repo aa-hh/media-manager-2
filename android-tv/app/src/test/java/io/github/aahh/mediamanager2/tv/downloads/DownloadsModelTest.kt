@@ -124,7 +124,7 @@ class DownloadsModelTest {
         fun progressFor(snapshot: Snapshot) = subjectProgress(snapshot, buildRows(snapshot))
 
         val live = progressFor(Snapshot(torrents = listOf(downloading), grabs = listOf(grab)))
-        for (id in listOf(11, 12)) assertEquals(SubjectProgress("downloading", "normal", 40, 2000), live["episode:$id"])
+        for (id in listOf(11, 12)) assertEquals(SubjectProgress("downloading", "normal", 40, 2000, LibraryDownloadState.Downloading), live["episode:$id"])
         assertEquals("an imported grab is not live", 0, progressFor(Snapshot(torrents = listOf(downloading), grabs = listOf(grab.copy(importedAt = 1)))).size)
         val delayed = progressFor(Snapshot(queue = listOf(item(service = "sonarr", queueId = 3, downloadId = null, movieId = null, episodeId = 13, status = "delay"))))["episode:13"]
         assertEquals("delayed" to null, delayed?.word to delayed?.percent)
@@ -152,6 +152,20 @@ class DownloadsModelTest {
         val films = titleDownloads(Snapshot(queue = listOf(item(queueId = 6, downloadId = null, movieId = 8, status = "delay")))).films
         assertEquals(true, films.containsKey(8))
         assertNull(films[8])
+
+        // Printing "Downloading" for a download that is not running turns this red.
+        assertEquals(mapOf("radarr:7" to "Downloading"), titleDownloads(Snapshot(torrents = listOf(torrent()), queue = listOf(item()))).labels)
+        val paused = titleDownloads(Snapshot(torrents = listOf(torrent(started = false)), queue = listOf(item())))
+        assertEquals(mapOf("radarr:7" to "Paused"), paused.labels)
+        assertEquals(true, paused.films.containsKey(7))
+        assertEquals(mapOf("radarr:7" to "Stalled"), titleDownloads(Snapshot(listOf(torrent()), listOf(item()), problems = listOf(problem()))).labels)
+        assertEquals(mapOf("radarr:8" to "Delayed"), titleDownloads(Snapshot(queue = listOf(item(queueId = 6, downloadId = null, movieId = 8, status = "delay")))).labels)
+        val stalledEpisode = Snapshot(
+            torrents = listOf(torrent(), torrent(hash = otherHash)),
+            grabs = listOf(Grab(hash, "sonarr", episodeIds = listOf(11), seriesId = 5), Grab(otherHash, "sonarr", episodeIds = listOf(14), seriesId = 5)),
+            problems = listOf(problem(subject = ProblemSubject("torrent", null, otherHash), hash = otherHash)),
+        )
+        assertEquals(mapOf("sonarr:5" to "Stalled"), titleDownloads(stalledEpisode).labels)
     }
 
     // Reading a seeding torrent as a download, a blocked import or an errored torrent as fine, or the calmer episode's
@@ -176,6 +190,11 @@ class DownloadsModelTest {
             problems = listOf(problem(id = 2, subject = ProblemSubject("torrent", null, otherHash), hash = otherHash)),
         )
         assertEquals(mapOf("sonarr:5" to LibraryDownload(LibraryDownloadState.Stalled, 80, 3)), libraryDownloads(show))
+
+        // Calling a stopped torrent stalled for its tracker message when Sonarr and Radarr no longer list it turns this red.
+        val stopped = torrent(started = false, message = "Tracker: timeout")
+        assertEquals(film(LibraryDownloadState.Waiting, 40), libraryDownloads(Snapshot(listOf(stopped), grabs = listOf(Grab(hash, "radarr", movieId = 7)))))
+        assertEquals(film(LibraryDownloadState.Stalled, 40), libraryDownloads(Snapshot(listOf(stopped), listOf(item()))))
     }
 
     // Counting a finished, paused or gone torrent in the side menu's ring, or missing an open stalled problem, turns this red.
@@ -331,6 +350,8 @@ class DownloadsModelTest {
         assertEquals(HeadingSentence("", "Nothing downloading. 1 importing, 2 queued."), headingSentence(waiting))
         assertEquals(HeadingSentence("", "Nothing downloading."), headingSentence(listOf(download(DownloadKind.Finished))))
         assertEquals(HeadingSentence("", "Nothing downloading."), headingSentence(emptyList()))
+        // Counting a paused row as queued turns this red.
+        assertEquals(HeadingSentence("", "Nothing downloading."), headingSentence(listOf(download(DownloadKind.Queued).copy(status = "Paused"))))
     }
 
     // Offering an action the server cannot take, putting the harmless choice anywhere but first, or dropping the harmless
@@ -361,6 +382,16 @@ class DownloadsModelTest {
         val old = Snapshot(torrents = listOf(timeout.copy(complete = true, completedBytes = 1000, finishedAtSeconds = (now - 30 * 3_600_000) / 1000)))
         assertEquals(emptyList<DownloadItem>(), itemsOf(old))
         assertEquals(DownloadKind.Stalled, oneOf(recent.copy(queue = listOf(item()))).kind)
+
+        // Removing `!row.downloading` from needsAttention, or counting a paused row as queued, turns this red.
+        val hashCheck = "Download registered as completed, but hash check returned unfinished chunks."
+        val stopped = Snapshot(torrents = listOf(timeout.copy(started = false, active = false, completedBytes = 0, message = hashCheck)))
+        val paused = oneOf(stopped)
+        assertEquals(Triple(DownloadKind.Queued, "Paused", ""), Triple(paused.kind, paused.status, paused.reason))
+        assertFalse(menuDownloads(stopped).stalled)
+        assertEquals(HeadingSentence("", "Nothing downloading."), headingSentence(itemsOf(stopped)))
+        val listed = oneOf(stopped.copy(queue = listOf(item())))
+        assertEquals(DownloadKind.Stalled to hashCheck, listed.kind to listed.reason)
     }
 
     // Moving focus to the start, or nowhere, when the focused row goes turns this red.

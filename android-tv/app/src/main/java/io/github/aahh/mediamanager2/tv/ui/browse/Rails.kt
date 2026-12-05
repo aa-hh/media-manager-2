@@ -62,8 +62,11 @@ sealed interface RailItem {
     ) : RailItem
 }
 
-/** Discover's one mark on a card already in the library: a null [percent] is the check, a number is the download ring. */
-data class FoundMark(val percent: Int? = null, val stuck: Boolean = false)
+/**
+ * Discover's one mark on a card already in the library: a null [percent] is the check, a number is the download ring;
+ * [word] is the download's printed word.
+ */
+data class FoundMark(val percent: Int? = null, val stuck: Boolean = false, val word: String = "Downloading")
 
 data class Rail(val key: String, val label: String, val items: List<RailItem>)
 

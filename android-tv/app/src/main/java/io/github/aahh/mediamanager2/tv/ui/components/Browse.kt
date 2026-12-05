@@ -45,8 +45,8 @@ sealed interface EpisodeStatus {
     /** Aired but not on disk, in `warning`. */
     data object Missing : EpisodeStatus
 
-    /** Downloading: "Downloading 42%" with a lime line under it. */
-    data class Downloading(val percent: Int) : EpisodeStatus
+    /** A download: its word and percent ("Downloading 42%", "Paused 5%") with a lime line under it. */
+    data class Downloading(val percent: Int, val word: String = "Downloading") : EpisodeStatus
 
     /** Not aired yet: the air date, in `muted-foreground`. */
     data class Upcoming(val text: String) : EpisodeStatus
@@ -98,7 +98,7 @@ fun EpisodeRow(
             val text = when (status) {
                 is EpisodeStatus.Ready -> status.text
                 EpisodeStatus.Missing -> "Missing"
-                is EpisodeStatus.Downloading -> "Downloading ${status.percent}%"
+                is EpisodeStatus.Downloading -> "${status.word} ${status.percent}%"
                 is EpisodeStatus.Upcoming -> status.text
             }
             Text(text, style = TvText.episodeStatus, color = statusColor, maxLines = 1)

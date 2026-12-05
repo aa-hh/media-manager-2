@@ -111,6 +111,8 @@ class DiscoverTest {
         )
         assertEquals(StatusLine("In your library"), statusLine(card(libraryId = 3), DiscoverDetails(), today))
         assertNull(statusLine(card(), DiscoverDetails(), today))
+        // Leading with "Downloading" whatever the download's word turns this red.
+        assertEquals("Paused", statusLine(card(libraryId = 3, mark = FoundMark(64, word = "Paused")), outAtHome, today)?.lead)
     }
 
     // Reordering the sites, padding minutes wrongly, or moving the fresh line turns this red.
@@ -142,7 +144,10 @@ class DiscoverTest {
         val film = card(libraryId = 3)
 
         assertEquals(FoundMark(64), marked(film, Snapshot(listOf(running), filmQueue)).mark)
-        assertEquals(FoundMark(64, stuck = true), marked(film, Snapshot(listOf(running), filmQueue, problems = listOf(stalled))).mark)
+        assertEquals(FoundMark(64, stuck = true, word = "Stalled"), marked(film, Snapshot(listOf(running), filmQueue, problems = listOf(stalled))).mark)
+        // Marking a stopped download as downloading, or a running one waiting for seeders as stuck, turns this red.
+        assertEquals(FoundMark(64, word = "Paused"), marked(film, Snapshot(listOf(running.copy(started = false, downRate = 0)), filmQueue)).mark)
+        assertEquals(FoundMark(64), marked(film, Snapshot(listOf(running.copy(downRate = 0, seedersConnected = 0)), filmQueue)).mark)
         val seeding = running.copy(completedBytes = 1000, downRate = 0, complete = true)
         assertEquals(FoundMark(), marked(film, Snapshot(listOf(seeding), filmQueue)).mark)
 

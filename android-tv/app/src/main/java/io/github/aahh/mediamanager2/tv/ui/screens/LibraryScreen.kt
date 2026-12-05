@@ -172,7 +172,8 @@ fun LibraryScreen(kind: LibraryKind, library: LibraryApi, downloads: DownloadsFe
                                     modifier = modifier,
                                     width = 127.dp,
                                     caption = false,
-                                    downloadingPercent = card.downloadingPercent,
+                                    downloadingPercent = card.downloadWord?.let { card.downloadingPercent },
+                                    downloadingWord = card.downloadWord ?: "Downloading",
                                 )
                             }
                         }
