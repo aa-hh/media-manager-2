@@ -490,6 +490,9 @@ fun downloadWord(state: LibraryDownloadState?, word: String): String? = when (st
     }
 }
 
+/** Words from [downloadWord] for a download that is over, printed without a percent: a show's percent is a mean of its episodes, so "Import blocked 55%" would mislead (and does not fit a 127 wide card). */
+val wordsWithoutPercent = setOf("Import blocked", "Importing")
+
 fun menuDownloads(snapshot: Snapshot): MenuDownloads {
     val downloading = snapshot.torrents.filter { it.goneAt == null && !it.complete && it.started }
     val size = downloading.sumOf { it.sizeBytes }

@@ -21,21 +21,22 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import io.github.aahh.mediamanager2.tv.downloads.wordsWithoutPercent
 import io.github.aahh.mediamanager2.tv.ui.AppTheme
 import io.github.aahh.mediamanager2.tv.ui.Fonts
 import io.github.aahh.mediamanager2.tv.ui.Tokens
 
 /**
  * "Downloading 64%" on a poster: words 12/500 and the percentage in data 14/600, on the dark on-video surface, radius 10,
- * 8 in from the poster's left and top. No percentage at 100%.
+ * 8 in from the poster's left and top. No percentage at 100% or for a word in [wordsWithoutPercent].
  */
 @Composable
 fun DownloadingTag(percent: Int, modifier: Modifier = Modifier, word: String = "Downloading") {
-    // At 100% the download is over (importing, or import blocked): the word alone, which also keeps the longest,
-    // "Import blocked", inside a 127 wide card.
+    // At 100%, or with a word for a download that is over (importing, import blocked), the word alone; that also keeps
+    // the longest, "Import blocked", inside a 127 wide card.
     val text = buildAnnotatedString {
         append(word)
-        if (percent < 100) {
+        if (percent < 100 && word !in wordsWithoutPercent) {
             append(" ")
             withStyle(SpanStyle(fontFamily = Fonts.data, fontWeight = TvText.number(14).fontWeight, fontSize = TvText.number(14).fontSize)) {
                 append("${percent.coerceAtLeast(0)}%")
