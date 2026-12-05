@@ -332,6 +332,72 @@ fun subjectProgress(snapshot: Snapshot, rows: List<Row>): Map<String, SubjectPro
     return result
 }
 
+/** A show's episodes downloading right now, and their mean percent. */
+data class ShowDownloading(val episodes: Int, val percent: Int)
+
+/** What the Films and TV pages mark as downloading: films by Radarr id (percent null until rTorrent has it), shows by Sonarr id. */
+data class TitleDownloads(val films: Map<Int, Int?> = emptyMap(), val shows: Map<Int, ShowDownloading> = emptyMap())
+
+// `shows` ports downloadingByShow from src/client/library/progress.ts: an episode counts once per show, and only once it
+// has a percent. The web shows only the count; the mean percent is the TV's own figure, so it is not part of the port.
+fun titleDownloads(snapshot: Snapshot): TitleDownloads {
+    val progress = subjectProgress(snapshot, buildRows(snapshot))
+    val films = LinkedHashMap<Int, Int?>()
+    for ((key, value) in progress) {
+        if (key.startsWith("movie:")) films[key.removePrefix("movie:").toInt()] = value.percent
+    }
+    val episodes = LinkedHashMap<Int, LinkedHashMap<Int, Int>>()
+    fun add(seriesId: Int?, episodeId: Int?) {
+        if (seriesId == null || episodeId == null) return
+        val percent = progress["episode:$episodeId"]?.percent ?: return
+        episodes.getOrPut(seriesId) { LinkedHashMap() }[episodeId] = percent
+    }
+    for (item in snapshot.queue) add(item.seriesId, item.episodeId)
+    for (grab in snapshot.grabs) grab.episodeIds.forEach { add(grab.seriesId, it) }
+    val shows = episodes.mapValues { (_, percents) -> ShowDownloading(percents.size, percents.values.sum() / percents.size) }
+    return TitleDownloads(films, shows)
+}
+
+// The Library page's own figure, so it is not part of the port: each title's most urgent download state.
+enum class LibraryDownloadState { Stalled, Blocked, Downloading, Adding, Waiting }
+
+data class LibraryDownload(val state: LibraryDownloadState, val percent: Int?, val episodes: Int)
+
+private fun libraryState(progress: SubjectProgress): LibraryDownloadState? = when {
+    progress.word == "seeding" -> null
+    progress.word == "import blocked" -> LibraryDownloadState.Blocked
+    progress.tone == "risk" && progress.word != "waiting for peers" -> LibraryDownloadState.Stalled
+    progress.word == "importing" || progress.word == "waiting to import" -> LibraryDownloadState.Adding
+    (progress.word == "downloading" || progress.word == "waiting for peers") && progress.percent != null -> LibraryDownloadState.Downloading
+    else -> LibraryDownloadState.Waiting
+}
+
+/** Keyed `radarr:<movie id>` and `sonarr:<series id>`; a title with nothing downloading is left out. */
+fun libraryDownloads(snapshot: Snapshot): Map<String, LibraryDownload> {
+    val progress = subjectProgress(snapshot, buildRows(snapshot))
+    val subjects = LinkedHashMap<String, LinkedHashMap<String, SubjectProgress>>()
+    for ((key, value) in progress) {
+        if (key.startsWith("movie:")) subjects.getOrPut("radarr:${key.removePrefix("movie:")}") { LinkedHashMap() }[key] = value
+    }
+    fun add(seriesId: Int?, episodeId: Int?) {
+        if (seriesId == null || episodeId == null) return
+        val value = progress["episode:$episodeId"] ?: return
+        subjects.getOrPut("sonarr:$seriesId") { LinkedHashMap() }["episode:$episodeId"] = value
+    }
+    for (item in snapshot.queue) add(item.seriesId, item.episodeId)
+    for (grab in snapshot.grabs) grab.episodeIds.forEach { add(grab.seriesId, it) }
+
+    val result = LinkedHashMap<String, LibraryDownload>()
+    for ((title, byKey) in subjects) {
+        val kept = byKey.mapNotNull { (key, value) -> libraryState(value)?.let { Triple(key, it, value.percent) } }
+        val state = kept.minOfOrNull { it.second } ?: continue
+        val percents = kept.filter { it.second == state }.mapNotNull { it.third }
+        val percent = if (percents.isEmpty()) null else percents.sum() / percents.size
+        result[title] = LibraryDownload(state, percent, kept.count { it.first.startsWith("episode:") })
+    }
+    return result
+}
+
 // The web has no such figure, so this is not part of the port: the side menu's ring and its stalled mark.
 data class MenuDownloads(val fraction: Float?, val stalled: Boolean)
 

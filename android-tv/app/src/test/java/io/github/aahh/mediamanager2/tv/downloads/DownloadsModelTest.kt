@@ -125,6 +125,54 @@ class DownloadsModelTest {
         assertEquals("delayed" to null, delayed?.word to delayed?.percent)
     }
 
+    // Counting an episode once per queue entry and grab, counting one that is not in rTorrent yet, or dropping a film that
+    // is only queued turns this red.
+    @Test
+    fun aTitlesDownloadsCountEachEpisodeOnce() {
+        val grab = Grab(hash, "sonarr", episodeIds = listOf(11, 12), seriesId = 5)
+        val queued = item(service = "sonarr", queueId = 3, movieId = null, episodeId = 11).copy(seriesId = 5)
+        val one = Snapshot(torrents = listOf(torrent()), queue = listOf(queued), grabs = listOf(grab))
+        assertEquals(mapOf(5 to ShowDownloading(2, 40)), titleDownloads(one).shows)
+
+        val otherHash = "EF".repeat(20)
+        val two = one.copy(
+            torrents = one.torrents + torrent(hash = otherHash, completedBytes = 800),
+            grabs = one.grabs + Grab(otherHash, "sonarr", episodeIds = listOf(14), seriesId = 5),
+        )
+        assertEquals(mapOf(5 to ShowDownloading(3, 53)), titleDownloads(two).shows)
+        val delayed = item(service = "sonarr", queueId = 4, downloadId = null, movieId = null, episodeId = 13, status = "delay").copy(seriesId = 5)
+        assertEquals(mapOf(5 to ShowDownloading(3, 53)), titleDownloads(two.copy(queue = two.queue + delayed)).shows)
+
+        assertEquals(mapOf(7 to 40), titleDownloads(Snapshot(torrents = listOf(torrent()), queue = listOf(item()))).films)
+        val films = titleDownloads(Snapshot(queue = listOf(item(queueId = 6, downloadId = null, movieId = 8, status = "delay")))).films
+        assertEquals(true, films.containsKey(8))
+        assertNull(films[8])
+    }
+
+    // Reading a seeding torrent as a download, a blocked import or an errored torrent as fine, or the calmer episode's
+    // state for a show turns this red.
+    @Test
+    fun aTitlesLibraryDownloadSaysItsMostUrgentState() {
+        fun film(state: LibraryDownloadState, percent: Int?, id: Int = 7) = mapOf("radarr:$id" to LibraryDownload(state, percent, 0))
+        val done = torrent(completedBytes = 1000, complete = true)
+        assertEquals(film(LibraryDownloadState.Downloading, 40), libraryDownloads(Snapshot(listOf(torrent()), listOf(item()))))
+        assertEquals(film(LibraryDownloadState.Stalled, 40), libraryDownloads(Snapshot(listOf(torrent()), listOf(item()), problems = listOf(problem()))))
+        assertEquals(film(LibraryDownloadState.Stalled, 40), libraryDownloads(Snapshot(listOf(torrent(message = "Tracker gone")), listOf(item()))))
+        assertEquals(film(LibraryDownloadState.Blocked, 100), libraryDownloads(Snapshot(listOf(done), listOf(item(trackedState = "importBlocked")))))
+        assertEquals(film(LibraryDownloadState.Adding, 100), libraryDownloads(Snapshot(listOf(done), listOf(item(trackedState = "importing")))))
+        assertEquals(emptyMap<String, LibraryDownload>(), libraryDownloads(Snapshot(listOf(done), listOf(item()))))
+        val delayed = item(queueId = 6, downloadId = null, movieId = 8, status = "delay")
+        assertEquals(film(LibraryDownloadState.Waiting, null, id = 8), libraryDownloads(Snapshot(queue = listOf(delayed))))
+
+        val otherHash = "EF".repeat(20)
+        val show = Snapshot(
+            torrents = listOf(torrent(), torrent(hash = otherHash, completedBytes = 800)),
+            grabs = listOf(Grab(hash, "sonarr", episodeIds = listOf(11, 12), seriesId = 5), Grab(otherHash, "sonarr", episodeIds = listOf(14), seriesId = 5)),
+            problems = listOf(problem(id = 2, subject = ProblemSubject("torrent", null, otherHash), hash = otherHash)),
+        )
+        assertEquals(mapOf("sonarr:5" to LibraryDownload(LibraryDownloadState.Stalled, 80, 3)), libraryDownloads(show))
+    }
+
     // Counting a finished, paused or gone torrent in the side menu's ring, or missing an open stalled problem, turns this red.
     @Test
     fun theSideMenuRingSumsOnlyRunningDownloadsAndMarksAStall() {
