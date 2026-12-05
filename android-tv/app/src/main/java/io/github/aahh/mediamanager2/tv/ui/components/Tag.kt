@@ -27,14 +27,19 @@ import io.github.aahh.mediamanager2.tv.ui.Tokens
 
 /**
  * "Downloading 64%" on a poster: words 12/500 and the percentage in data 14/600, on the dark on-video surface, radius 10,
- * 8 in from the poster's left and top.
+ * 8 in from the poster's left and top. No percentage at 100%.
  */
 @Composable
 fun DownloadingTag(percent: Int, modifier: Modifier = Modifier, word: String = "Downloading") {
+    // At 100% the download is over (importing, or import blocked): the word alone, which also keeps the longest,
+    // "Import blocked", inside a 127 wide card.
     val text = buildAnnotatedString {
-        append("$word ")
-        withStyle(SpanStyle(fontFamily = Fonts.data, fontWeight = TvText.number(14).fontWeight, fontSize = TvText.number(14).fontSize)) {
-            append("${percent.coerceIn(0, 100)}%")
+        append(word)
+        if (percent < 100) {
+            append(" ")
+            withStyle(SpanStyle(fontFamily = Fonts.data, fontWeight = TvText.number(14).fontWeight, fontSize = TvText.number(14).fontSize)) {
+                append("${percent.coerceAtLeast(0)}%")
+            }
         }
     }
     Text(
