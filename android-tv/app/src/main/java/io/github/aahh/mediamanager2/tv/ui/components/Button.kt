@@ -44,7 +44,8 @@ enum class ButtonKind {
  * The TV button: 40 high, a pill, 16 in at the sides (12 before an icon). At rest a filled button is 80% and an outline is
  * a faint `input` edge; focus brings it to full strength, grows it 1.1× and adds the 3dp ring (Filled) or a white 3dp
  * edge (Outline). A disabled button is 40% and focus skips it. A button that is busy keeps focus and says so in its
- * [label] ("Connecting…"); the caller ignores presses while it is.
+ * [label] ("Connecting…"); the caller ignores presses while it is. A [destructive] outline (Log out) has a
+ * `destructive-on-dark` label.
  */
 @Composable
 fun TvButton(
@@ -54,13 +55,14 @@ fun TvButton(
     kind: ButtonKind = ButtonKind.Filled,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    destructive: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val progress by animateFocus(focused && enabled)
     val shape = RoundedCornerShape(50)
     val filled = kind == ButtonKind.Filled
-    val content = if (filled) Tokens.actionForeground else Tokens.foreground
+    val content = if (filled) Tokens.actionForeground else if (destructive) Tokens.destructiveOnDark else Tokens.foreground
     Row(
         modifier
             .alpha(if (enabled) 1f else 0.4f)
