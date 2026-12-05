@@ -15,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -29,7 +28,6 @@ import coil3.request.SuccessResult
 import coil3.request.crossfade
 import coil3.size.Scale
 import io.github.aahh.mediamanager2.tv.api.ServerClient
-import io.github.aahh.mediamanager2.tv.ui.browse.SpeedExperiments
 
 /** The logcat tag of every TV Home timing line (`adb logcat -s HomeTiming`). */
 const val TIMING_TAG = "HomeTiming"
@@ -103,11 +101,7 @@ fun ServerImage(
         model = if (fadeIn == null) url else remember(url) { ImageRequest.Builder(context).data(url).crossfade(false).build() },
         contentDescription = null,
         imageLoader = images.loader,
-        modifier = if (fadeIn == null) modifier else modifier.graphicsLayer {
-            this.alpha = alpha
-            // One picture is one draw (crossfade off above), so alpha on the draw gives the same pixels as a buffer; see HomeRows.kt's picture.
-            if (SpeedExperiments.fixA) compositingStrategy = CompositingStrategy.ModulateAlpha
-        },
+        modifier = if (fadeIn == null) modifier else modifier.graphicsLayer { this.alpha = alpha },
         alignment = alignment,
         contentScale = contentScale,
         onSuccess = { state ->
