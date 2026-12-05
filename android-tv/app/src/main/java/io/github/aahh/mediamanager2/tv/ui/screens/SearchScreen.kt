@@ -321,6 +321,8 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
             name = result.title,
             onAdded = { id ->
                 adding = null
+                // Kept results would still show the added title as not in the library: ask again on return.
+                kept = null
                 openedKey = result.key
                 leaving = true
                 onNavigate(if (result.service == "sonarr") ShowRoute(id) else FilmRoute(id))
