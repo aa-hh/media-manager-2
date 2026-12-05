@@ -313,7 +313,13 @@ class RailsTest {
                 continueWatching = listOf(ContinueWatchingItem("radarr", 5), ContinueWatchingItem("sonarr", 1), ContinueWatchingItem("sonarr", 99)),
             ),
         )
-        val downloads = TitleDownloads(films = mapOf(5 to 40), shows = mapOf(2 to ShowDownloading(1, 40)))
+        // Show 3 and film 4 have a percent but no download state (finished, seeding): listing them on Downloading, as the
+        // percent maps alone would, turns this red.
+        val downloads = TitleDownloads(
+            films = mapOf(5 to 40, 4 to 100),
+            shows = mapOf(2 to ShowDownloading(1, 40), 3 to ShowDownloading(1, 100)),
+            downloading = setOf("radarr:5", "sonarr:2"),
+        )
         fun ids(type: String, tab: LibraryTab, from: LibraryTitles = titles, live: TitleDownloads = downloads) =
             libraryCards(from, type, tab, live).map { it.item.title.id }
 
@@ -330,7 +336,7 @@ class RailsTest {
         }
         val deleted = titles.copy(titles = titles.titles.map { if (it.id == 6) it.copy(status = "deleted") else it })
         assertEquals("a deleted film is not missing", emptyList<Int>(), ids("movie", LibraryTab.Missing, deleted))
-        val queued = downloads.copy(films = downloads.films + (6 to null))
+        val queued = downloads.copy(films = downloads.films + (6 to null), downloading = downloads.downloading + "radarr:6")
         assertEquals("a queued film is not missing", emptyList<Int>(), ids("movie", LibraryTab.Missing, live = queued))
         assertEquals(listOf(5, 6), ids("movie", LibraryTab.Downloading, live = queued))
     }

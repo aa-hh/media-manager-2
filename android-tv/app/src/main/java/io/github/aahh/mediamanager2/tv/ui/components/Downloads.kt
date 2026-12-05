@@ -212,14 +212,21 @@ fun DownloadRow(
     }
 }
 
+/** A progress bar's fill for a download of [kind]: `live` only while it runs, `status-stalled` when stalled, else none. */
+fun progressFill(kind: DownloadKind): Color? = when (kind) {
+    DownloadKind.Downloading -> Tokens.live
+    DownloadKind.Stalled -> Tokens.statusStalled
+    else -> null
+}
+
 // The progress line under the words: 2 high, from 60 in to 12 from the right edge, at [top].
 private fun DrawScope.drawProgress(kind: DownloadKind, live: () -> DownloadLive?, top: Float) {
-    val (track, fill) = when (kind) {
-        DownloadKind.Downloading -> Tokens.selected to Tokens.live
-        DownloadKind.Stalled -> Tokens.surfacePressed to Tokens.statusStalled
-        DownloadKind.Queued, DownloadKind.Delayed -> Tokens.selected to null
+    val track = when (kind) {
+        DownloadKind.Downloading, DownloadKind.Queued, DownloadKind.Delayed -> Tokens.selected
+        DownloadKind.Stalled -> Tokens.surfacePressed
         else -> return
     }
+    val fill = progressFill(kind)
     val start = 60.dp.toPx()
     val width = size.width - start - 12.dp.toPx()
     val height = 2.dp.toPx()

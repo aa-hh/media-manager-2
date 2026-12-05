@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import io.github.aahh.mediamanager2.tv.downloads.DownloadKind
 import io.github.aahh.mediamanager2.tv.ui.AppTheme
 import io.github.aahh.mediamanager2.tv.ui.Tokens
 
@@ -45,8 +46,8 @@ sealed interface EpisodeStatus {
     /** Aired but not on disk, in `warning`. */
     data object Missing : EpisodeStatus
 
-    /** A download: its word and percent ("Downloading 42%", "Paused 5%") with a lime line under it. */
-    data class Downloading(val percent: Int, val word: String = "Downloading") : EpisodeStatus
+    /** A download: its word and percent ("Downloading 42%", "Paused 5%") with a line under it filled as [progressFill] says for [kind]. */
+    data class Downloading(val percent: Int, val word: String = "Downloading", val kind: DownloadKind = DownloadKind.Downloading) : EpisodeStatus
 
     /** Not aired yet: the air date, in `muted-foreground`. */
     data class Upcoming(val text: String) : EpisodeStatus
@@ -102,7 +103,7 @@ fun EpisodeRow(
                 is EpisodeStatus.Upcoming -> status.text
             }
             Text(text, style = TvText.episodeStatus, color = statusColor, maxLines = 1)
-            if (status is EpisodeStatus.Downloading) Line(status.percent / 100f, 80.dp, Tokens.live, Tokens.kbdOnVideo)
+            if (status is EpisodeStatus.Downloading) Line(status.percent / 100f, 80.dp, progressFill(status.kind) ?: Color.Transparent, Tokens.kbdOnVideo)
         }
         Icon(
             if (monitored) TvIcons.Bookmark else TvIcons.BookmarkBorder,

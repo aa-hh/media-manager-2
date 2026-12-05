@@ -62,6 +62,16 @@ private const val DAY_MS = 86_400_000L
 
 private class Ranked(val item: DownloadItem, val group: Int, val order: Long)
 
+/** The page's kind for a download in [state] whose row word is [word]; the title pages read it for their bar's colour. */
+fun downloadKind(state: LibraryDownloadState, word: String): DownloadKind = when {
+    state == LibraryDownloadState.Blocked -> DownloadKind.ImportBlocked
+    state == LibraryDownloadState.Stalled -> DownloadKind.Stalled
+    state == LibraryDownloadState.Adding -> DownloadKind.Importing
+    word == "delayed" -> DownloadKind.Delayed
+    state == LibraryDownloadState.Downloading -> DownloadKind.Downloading
+    else -> DownloadKind.Queued
+}
+
 /**
  * The page's list from [snapshot], in the page's order. [titles] names and pictures the rows; [searching] holds the rows
  * this visit removed and searched again, with the subject each was about, until a new download for it is listed.
@@ -85,16 +95,11 @@ fun downloadItems(snapshot: Snapshot, titles: Map<String, DownloadTitle>, search
         val start = if (word == "delayed") q?.estimatedCompletion?.let(::parseTime) else null
         val kind = when {
             row.key in searching -> DownloadKind.Searching
-            state == LibraryDownloadState.Blocked -> DownloadKind.ImportBlocked
-            state == LibraryDownloadState.Stalled -> DownloadKind.Stalled
-            state == LibraryDownloadState.Adding -> DownloadKind.Importing
             state == null -> {
                 val finished = t?.finishedAtSeconds ?: 0
                 if (finished > 0 && now - finished * 1000 < DAY_MS) DownloadKind.Finished else continue
             }
-            word == "delayed" -> DownloadKind.Delayed
-            state == LibraryDownloadState.Downloading -> DownloadKind.Downloading
-            else -> DownloadKind.Queued
+            else -> downloadKind(state, word)
         }
 
         val service = q?.service ?: g?.service

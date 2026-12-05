@@ -9,6 +9,7 @@ import io.github.aahh.mediamanager2.tv.api.Playable
 import io.github.aahh.mediamanager2.tv.api.Season
 import io.github.aahh.mediamanager2.tv.api.SeriesDetail
 import io.github.aahh.mediamanager2.tv.api.SeriesWatch
+import io.github.aahh.mediamanager2.tv.downloads.DownloadKind
 import io.github.aahh.mediamanager2.tv.downloads.LibraryDownloadState
 import io.github.aahh.mediamanager2.tv.downloads.SubjectProgress
 import io.github.aahh.mediamanager2.tv.ui.components.EpisodeStatus
@@ -84,7 +85,9 @@ class TitleModelTest {
         val notOnDisk = { airDate: String? -> episode(1, 1, 1, hasFile = false, airDate = airDate) }
         val rows = listOf(
             Triple(onDisk, watched, SubjectProgress("downloading", "live", 42, 0, LibraryDownloadState.Downloading)) to EpisodeStatus.Downloading(42),
-            Triple(onDisk, null, SubjectProgress("queued", "muted", null, 0, LibraryDownloadState.Waiting)) to EpisodeStatus.Downloading(0, "Queued"),
+            Triple(onDisk, null, SubjectProgress("queued", "muted", null, 0, LibraryDownloadState.Waiting)) to EpisodeStatus.Downloading(0, "Queued", DownloadKind.Queued),
+            // Giving a paused episode the running kind, so its line fills lime, turns this row red.
+            Triple(onDisk, null, SubjectProgress("paused", "normal", 5, 0, LibraryDownloadState.Waiting)) to EpisodeStatus.Downloading(5, "Paused", DownloadKind.Queued),
             Triple(onDisk, watched, null) to EpisodeStatus.Ready("Watched"),
             Triple(onDisk, Playable(ratingKey = "r", viewCount = 1, viewOffsetMs = 100, durationMs = 1_000), null) to EpisodeStatus.Ready("1080p"),
             Triple(episode(1, 1, 1), null, null) to EpisodeStatus.Ready("On disk"),

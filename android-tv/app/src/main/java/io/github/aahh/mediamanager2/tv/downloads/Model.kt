@@ -364,6 +364,8 @@ data class TitleDownloads(
     val shows: Map<Int, ShowDownloading> = emptyMap(),
     /** The printed word per title, keyed `radarr:<movie id>` and `sonarr:<series id>`; a show takes its most urgent episode's. */
     val labels: Map<String, String> = emptyMap(),
+    /** The titles on the Downloading tab, keyed as [labels]: those [libraryDownloads] keeps, as Library's Downloading chip does. */
+    val downloading: Set<String> = emptySet(),
 )
 
 // `shows` ports downloadingByShow from src/client/library/progress.ts: an episode counts once per show, and only once it
@@ -388,7 +390,7 @@ fun titleDownloads(snapshot: Snapshot): TitleDownloads {
     for (grab in snapshot.grabs) grab.episodeIds.forEach { add(grab.seriesId, it) }
     val shows = episodes.mapValues { (_, percents) -> ShowDownloading(percents.size, percents.values.sum() / percents.size) }
     for ((seriesId, value) in mostUrgentEpisodes(snapshot, progress)) value.label?.let { labels["sonarr:$seriesId"] = it }
-    return TitleDownloads(films, shows, labels)
+    return TitleDownloads(films, shows, labels, libraryDownloads(snapshot, progress).keys)
 }
 
 /**
@@ -417,8 +419,7 @@ enum class LibraryDownloadState { Stalled, Blocked, Downloading, Adding, Waiting
 data class LibraryDownload(val state: LibraryDownloadState, val percent: Int?, val episodes: Int, val label: String)
 
 /** Keyed `radarr:<movie id>` and `sonarr:<series id>`; a title with nothing downloading is left out. */
-fun libraryDownloads(snapshot: Snapshot): Map<String, LibraryDownload> {
-    val progress = subjectProgress(snapshot, buildRows(snapshot))
+fun libraryDownloads(snapshot: Snapshot, progress: Map<String, SubjectProgress> = subjectProgress(snapshot, buildRows(snapshot))): Map<String, LibraryDownload> {
     val subjects = LinkedHashMap<String, LinkedHashMap<String, SubjectProgress>>()
     for ((key, value) in progress) {
         if (key.startsWith("movie:")) subjects.getOrPut("radarr:${key.removePrefix("movie:")}") { LinkedHashMap() }[key] = value

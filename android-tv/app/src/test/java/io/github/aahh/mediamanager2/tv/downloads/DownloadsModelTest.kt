@@ -168,6 +168,16 @@ class DownloadsModelTest {
         assertEquals(mapOf("sonarr:5" to "Stalled"), titleDownloads(stalledEpisode).labels)
         // Picking a show's first episode instead of its most urgent one turns this red.
         assertEquals("Stalled", mostUrgentEpisodes(stalledEpisode, subjectProgress(stalledEpisode, buildRows(stalledEpisode)))[5]?.label)
+
+        // Building the Downloading tab's set from anything but libraryDownloads lists a show or film whose only download
+        // has finished (seeding, so no state) and turns this red.
+        assertEquals(setOf("sonarr:5"), titleDownloads(stalledEpisode).downloading)
+        assertEquals(setOf("radarr:7"), paused.downloading)
+        val done = torrent(completedBytes = 1000, complete = true)
+        val seedingShow = titleDownloads(Snapshot(torrents = listOf(done), grabs = listOf(Grab(hash, "sonarr", episodeIds = listOf(11), seriesId = 5))))
+        assertEquals(mapOf(5 to ShowDownloading(1, 100)), seedingShow.shows)
+        assertEquals(emptySet<String>(), seedingShow.downloading)
+        assertEquals(emptySet<String>(), titleDownloads(Snapshot(torrents = listOf(done), grabs = listOf(Grab(hash, "radarr", movieId = 7)))).downloading)
     }
 
     // Reading a seeding torrent as a download, a blocked import or an errored torrent as fine, or the calmer episode's

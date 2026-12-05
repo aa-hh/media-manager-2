@@ -36,7 +36,7 @@ fun libraryCards(titles: LibraryTitles, type: String, tab: LibraryTab, downloads
         }
         LibraryTab.Unwatched -> ofType.filter(::isUnwatched)
         LibraryTab.Missing -> ofType.filter { isMissing(it, downloads) }
-        LibraryTab.Downloading -> ofType.filter { isDownloading(it, downloads) }
+        LibraryTab.Downloading -> ofType.filter { "${it.service}:${it.id}" in downloads.downloading }
     }
     val onContinue = tab == LibraryTab.ContinueWatching
     return shown.map { title ->
@@ -66,9 +66,6 @@ private fun isMissing(title: LibraryTitle, downloads: TitleDownloads): Boolean {
     if (tv != null) return tv.episodeCount - tv.episodeFileCount - (downloads.shows[title.id]?.episodes ?: 0) > 0
     return title.status != "deleted" && title.movie?.hasFile == false && title.id !in downloads.films
 }
-
-private fun isDownloading(title: LibraryTitle, downloads: TitleDownloads): Boolean =
-    if (title.tv != null) (downloads.shows[title.id]?.episodes ?: 0) > 0 else title.id in downloads.films
 
 private fun downloadingPercent(title: LibraryTitle, downloads: TitleDownloads): Int? =
     if (title.tv != null) downloads.shows[title.id]?.percent

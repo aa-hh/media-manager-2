@@ -31,6 +31,7 @@ import io.github.aahh.mediamanager2.tv.api.MovieDetail
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsFeed
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsState
 import io.github.aahh.mediamanager2.tv.downloads.buildRows
+import io.github.aahh.mediamanager2.tv.downloads.downloadKind
 import io.github.aahh.mediamanager2.tv.downloads.label
 import io.github.aahh.mediamanager2.tv.downloads.subjectProgress
 import io.github.aahh.mediamanager2.tv.ui.Route
@@ -41,6 +42,7 @@ import io.github.aahh.mediamanager2.tv.ui.components.BackdropScrim
 import io.github.aahh.mediamanager2.tv.ui.components.ButtonKind
 import io.github.aahh.mediamanager2.tv.ui.components.ContentBlock
 import io.github.aahh.mediamanager2.tv.ui.components.ProgressBar
+import io.github.aahh.mediamanager2.tv.ui.components.progressFill
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImage
 import io.github.aahh.mediamanager2.tv.ui.components.TvButton
 import io.github.aahh.mediamanager2.tv.ui.components.TvIcons
@@ -158,9 +160,14 @@ fun FilmScreen(movieId: Int, library: LibraryApi, downloads: DownloadsFeed?, onN
             if (live != null && liveLabel != null) {
                 val percent = live.percent ?: 0
                 Spacer(Modifier.height(12.dp))
-                Text("$liveLabel $percent%", style = TvText.episodeStatus, color = Tokens.live)
-                Spacer(Modifier.height(6.dp))
-                ProgressBar(percent / 100f, Modifier.width(240.dp), color = Tokens.live)
+                // Colour as on the Downloads page: lime only while running, the stalled colour when stalled; a paused or
+                // waiting download has muted words and no bar, as its Downloads row has none.
+                val fill = live.state?.let { progressFill(downloadKind(it, live.word)) }
+                Text("$liveLabel $percent%", style = TvText.episodeStatus, color = fill ?: Tokens.mutedForeground)
+                if (fill != null) {
+                    Spacer(Modifier.height(6.dp))
+                    ProgressBar(percent / 100f, Modifier.width(240.dp), color = fill)
+                }
             }
             problem?.let { Text(it, style = TvText.pageBody, color = Tokens.destructive) }
         }
