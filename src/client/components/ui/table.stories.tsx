@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ComponentProps } from 'react';
-import { fn } from 'storybook/test';
+import { expect, fn, waitFor } from 'storybook/test';
 import { Logo, trackerLogo, trackerName } from '@/components/ui/logo';
 import { Table, TableCell, TableCellTracker, TableHead, TableHeader, TableRow, type TableRowProps } from '@/components/ui/table';
 
@@ -79,6 +79,37 @@ export const SortedColumn: Story = { render: (args) => <TrackerAccounts {...args
 // A 375 px box. The 1360 px minimum width follows the window width (below 1024 px), not this box; the fixed columns
 // alone overflow it, so the table scrolls sideways in a focusable, named region at any window width.
 export const Phone: Story = { render: (args) => <div className="w-93.75"><TrackerAccounts {...args} /></div> };
+
+// A full-width band (like Downloads' Import by hand panel) inside the same 375 px box, in a 414 px window so the table is 1360 wide.
+// Turns red if Table stops setting --table-view or the band drops the sticky, view-wide classes Downloads gives it: the band then
+// takes the 1360 px width and its content runs off the visible box.
+export const PhoneBand: Story = {
+  globals: { viewport: { value: 'mobile2', isRotated: false } },
+  render: (args) => (
+    <div className="w-93.75">
+      <Table {...args}>
+        <TableHeader><TableHead className="w-40">Tracker</TableHead><TableHead fill>Global ratio</TableHead></TableHeader>
+        <TableRow><TableCell className="w-40">Blutopia</TableCell><TableCell fill>3.42</TableCell></TableRow>
+        <div className="w-full border-b border-border bg-selected p-4 max-lg:sticky max-lg:left-0 max-lg:w-(--table-view)">The band stays as wide as the visible box while the rows scroll sideways under it.</div>
+      </Table>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const box = canvasElement.querySelector<HTMLElement>('[role=table]')!.parentElement!;
+    const band = canvasElement.querySelector('[role=table] > :last-child')!;
+    const inView = () => {
+      const outer = box.getBoundingClientRect();
+      const inner = band.getBoundingClientRect();
+      expect(inner.left).toBeGreaterThanOrEqual(outer.left);
+      expect(inner.right).toBeLessThanOrEqual(outer.right);
+    };
+    await waitFor(inView);
+    await expect(box.scrollWidth).toBeGreaterThan(box.clientWidth);
+    box.scrollLeft = box.scrollWidth;
+    await waitFor(() => expect(box.scrollLeft).toBeGreaterThan(0));
+    await waitFor(inView);
+  },
+};
 
 export const Empty: Story = {
   render: (args) => (

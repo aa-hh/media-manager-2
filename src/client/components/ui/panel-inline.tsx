@@ -57,7 +57,7 @@ function PanelInline({ open, title, onClose, closeLabel = 'Close', closeDisabled
           </header>
           <div className="w-full">{children}</div>
           {footer && (
-            <footer className="flex w-full items-center gap-2 px-5 pb-5">
+            <footer className="flex w-full flex-wrap items-center gap-2 px-5 pb-5">
               {primary}
               {secondary}
               {hint !== undefined && <p className="min-w-0 flex-1 text-right font-ui text-xs font-normal text-subtle-foreground">{hint}</p>}

@@ -12,7 +12,8 @@ import { cn } from '@/lib/utils';
  * White, 1 px edge, radius 12, clips its rows. Children: a TableHeader, then rows. The rows sit in a body that
  * pulls up 1 px under the clipped bottom edge, so the last row's line is hidden however the rows are wrapped.
  * Below 1024 px the table keeps its 1360 width and scrolls sideways; while it does, the edge is a focusable region
- * named like the table, so keyboard users can scroll it.
+ * named like the table, so keyboard users can scroll it. A self-contained band inside it (the import
+ * panel) takes max-lg:sticky max-lg:left-0 max-lg:w-(--table-view) to stay as wide as the visible box while the rows scroll.
  */
 function Table({ className, children, 'aria-label': label, ...props }: ComponentProps<'div'>) {
   const edge = useRef<HTMLDivElement>(null);
@@ -20,7 +21,11 @@ function Table({ className, children, 'aria-label': label, ...props }: Component
   useLayoutEffect(() => {
     const element = edge.current;
     if (element === null) return;
-    const measure = () => setOverflows(element.scrollWidth > element.clientWidth);
+    const measure = () => {
+      setOverflows(element.scrollWidth > element.clientWidth);
+      // Bands inside the table pin to the visible box with it.
+      element.style.setProperty('--table-view', `${element.clientWidth}px`);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
