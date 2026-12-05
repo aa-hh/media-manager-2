@@ -7,6 +7,7 @@ import io.github.aahh.mediamanager2.tv.downloads.LibraryDownload
 
 // The tabs of the Films and TV pages, a port of src/client/library/grid.ts (filterTitles, segmentsFor and their rules).
 // Keep the two in step: a change to the web's rules belongs here too. Pure, so it is tested without a screen.
+// Exception: Downloading and Missing follow libraryDownloads (downloads/Model.kt), the TV's shared download rule.
 
 enum class LibraryTab(val label: String) {
     All("All"),
