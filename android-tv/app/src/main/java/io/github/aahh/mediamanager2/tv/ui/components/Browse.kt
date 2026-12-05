@@ -46,7 +46,7 @@ sealed interface EpisodeStatus {
     /** Aired but not on disk, in `warning`. */
     data object Missing : EpisodeStatus
 
-    /** A download: its word and percent ("Downloading 42%", "Paused 5%") with a line under it filled as [progressFill] says for [kind]. */
+    /** A download: its word and percent ("Downloading 42%", "Paused 5%") with a line under it only when [progressFill] gives [kind] a colour. */
     data class Downloading(val percent: Int, val word: String = "Downloading", val kind: DownloadKind = DownloadKind.Downloading) : EpisodeStatus
 
     /** Not aired yet: the air date, in `muted-foreground`. */
@@ -103,7 +103,8 @@ fun EpisodeRow(
                 is EpisodeStatus.Upcoming -> status.text
             }
             Text(text, style = TvText.episodeStatus, color = statusColor, maxLines = 1)
-            if (status is EpisodeStatus.Downloading) Line(status.percent / 100f, 80.dp, progressFill(status.kind) ?: Color.Transparent, Tokens.kbdOnVideo)
+            val lineFill = (status as? EpisodeStatus.Downloading)?.let { progressFill(it.kind) }
+            if (status is EpisodeStatus.Downloading && lineFill != null) Line(status.percent / 100f, 80.dp, lineFill, Tokens.kbdOnVideo)
         }
         Icon(
             if (monitored) TvIcons.Bookmark else TvIcons.BookmarkBorder,

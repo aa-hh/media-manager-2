@@ -3,7 +3,7 @@ package io.github.aahh.mediamanager2.tv.ui.browse
 import io.github.aahh.mediamanager2.tv.api.ContinueWatchingItem
 import io.github.aahh.mediamanager2.tv.api.LibraryTitle
 import io.github.aahh.mediamanager2.tv.api.LibraryTitles
-import io.github.aahh.mediamanager2.tv.downloads.TitleDownloads
+import io.github.aahh.mediamanager2.tv.downloads.LibraryDownload
 
 // The tabs of the Films and TV pages, a port of src/client/library/grid.ts (filterTitles, segmentsFor and their rules).
 // Keep the two in step: a change to the web's rules belongs here too. Pure, so it is tested without a screen.
@@ -23,8 +23,11 @@ fun libraryTabs(watchKind: String): List<LibraryTab> =
 /** One grid card: the row item `RailCard` draws, and its downloading tag's percent and word (null for none). */
 data class LibraryCard(val item: RailItem.Title, val downloadingPercent: Int?, val downloadWord: String?)
 
-/** The cards of one tab, for one [type] (`tv` or `movie`): Plex's order on Continue watching, the reply's order elsewhere. */
-fun libraryCards(titles: LibraryTitles, type: String, tab: LibraryTab, downloads: TitleDownloads): List<LibraryCard> {
+/**
+ * The cards of one tab, for one [type] (`tv` or `movie`): Plex's order on Continue watching, the reply's order elsewhere.
+ * [downloads] is `libraryDownloads`' map, the one Library's Downloading chip reads, so the tab, tag and Missing agree with it.
+ */
+fun libraryCards(titles: LibraryTitles, type: String, tab: LibraryTab, downloads: Map<String, LibraryDownload>): List<LibraryCard> {
     val ofType = titles.titles.filter { it.type == type }
     val entries = LinkedHashMap<String, ContinueWatchingItem>()
     for (entry in titles.watch.continueWatching) entries.putIfAbsent("${entry.service}:${entry.id}", entry)
@@ -35,8 +38,8 @@ fun libraryCards(titles: LibraryTitles, type: String, tab: LibraryTab, downloads
             entries.keys.mapNotNull { byKey[it] }
         }
         LibraryTab.Unwatched -> ofType.filter(::isUnwatched)
-        LibraryTab.Missing -> ofType.filter { isMissing(it, downloads) }
-        LibraryTab.Downloading -> ofType.filter { "${it.service}:${it.id}" in downloads.downloading }
+        LibraryTab.Missing -> ofType.filter { isMissing(it, downloads["${it.service}:${it.id}"]) }
+        LibraryTab.Downloading -> ofType.filter { "${it.service}:${it.id}" in downloads }
     }
     val onContinue = tab == LibraryTab.ContinueWatching
     return shown.map { title ->
@@ -48,7 +51,8 @@ fun libraryCards(titles: LibraryTitles, type: String, tab: LibraryTab, downloads
             else -> null
         }
         val item = RailItem.Title(title, subtitle = "", progress = progress, episode = if (onContinue) entry?.episode else null, inContinueWatching = onContinue)
-        LibraryCard(item, downloadingPercent(title, downloads), downloads.labels["${title.service}:${title.id}"])
+        val download = downloads["${title.service}:${title.id}"]
+        LibraryCard(item, download?.let { it.percent ?: 0 }, download?.label)
     }
 }
 
@@ -61,16 +65,11 @@ private fun isUnwatched(title: LibraryTitle): Boolean {
     }
 }
 
-private fun isMissing(title: LibraryTitle, downloads: TitleDownloads): Boolean {
+private fun isMissing(title: LibraryTitle, download: LibraryDownload?): Boolean {
     val tv = title.tv
-    if (tv != null) return tv.episodeCount - tv.episodeFileCount - (downloads.shows[title.id]?.episodes ?: 0) > 0
-    return title.status != "deleted" && title.movie?.hasFile == false && title.id !in downloads.films
+    if (tv != null) return tv.episodeCount - tv.episodeFileCount - (download?.episodes ?: 0) > 0
+    return title.status != "deleted" && title.movie?.hasFile == false && download == null
 }
-
-private fun downloadingPercent(title: LibraryTitle, downloads: TitleDownloads): Int? =
-    if (title.tv != null) downloads.shows[title.id]?.percent
-    else if (title.id in downloads.films) downloads.films[title.id] ?: 0
-    else null
 
 /** A heading and one line, shown where the grid would be. */
 data class LibraryNotice(val heading: String, val line: String)

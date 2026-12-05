@@ -34,8 +34,7 @@ import io.github.aahh.mediamanager2.tv.api.LibraryTitles
 import io.github.aahh.mediamanager2.tv.api.ServerClient
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsFeed
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsState
-import io.github.aahh.mediamanager2.tv.downloads.TitleDownloads
-import io.github.aahh.mediamanager2.tv.downloads.titleDownloads
+import io.github.aahh.mediamanager2.tv.downloads.libraryDownloads
 import io.github.aahh.mediamanager2.tv.ui.Route
 import io.github.aahh.mediamanager2.tv.ui.SettingsRoute
 import io.github.aahh.mediamanager2.tv.ui.Tokens
@@ -112,7 +111,7 @@ fun LibraryScreen(kind: LibraryKind, library: LibraryApi, downloads: DownloadsFe
         LaunchedEffect(downloads) { downloads.watchChanges.collect { reads += 1 } }
     }
     val snapshot = (downloads?.state?.collectAsState()?.value as? DownloadsState.Ready)?.snapshot
-    val live = remember(snapshot) { snapshot?.let(::titleDownloads) ?: TitleDownloads() }
+    val live = remember(snapshot) { snapshot?.let(::libraryDownloads).orEmpty() }
     val type = if (kind == LibraryKind.Shows) "tv" else "movie"
     val retryLabel = if (reading) "Trying again…" else "Try again"
     fun pick(tab: LibraryTab) {

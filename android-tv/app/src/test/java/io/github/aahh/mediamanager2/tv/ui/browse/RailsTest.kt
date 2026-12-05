@@ -23,8 +23,6 @@ import io.github.aahh.mediamanager2.tv.api.TvCounts
 import io.github.aahh.mediamanager2.tv.api.UpcomingMovies
 import io.github.aahh.mediamanager2.tv.downloads.LibraryDownload
 import io.github.aahh.mediamanager2.tv.downloads.LibraryDownloadState
-import io.github.aahh.mediamanager2.tv.downloads.ShowDownloading
-import io.github.aahh.mediamanager2.tv.downloads.TitleDownloads
 import io.github.aahh.mediamanager2.tv.ui.FilmRoute
 import io.github.aahh.mediamanager2.tv.ui.PlexListRoute
 import io.github.aahh.mediamanager2.tv.ui.ShowRoute
@@ -313,14 +311,11 @@ class RailsTest {
                 continueWatching = listOf(ContinueWatchingItem("radarr", 5), ContinueWatchingItem("sonarr", 1), ContinueWatchingItem("sonarr", 99)),
             ),
         )
-        // Show 3 and film 4 have a percent but no download state (finished, seeding): listing them on Downloading, as the
-        // percent maps alone would, turns this red.
-        val downloads = TitleDownloads(
-            films = mapOf(5 to 40, 4 to 100),
-            shows = mapOf(2 to ShowDownloading(1, 40), 3 to ShowDownloading(1, 100)),
-            downloading = setOf("radarr:5", "sonarr:2"),
+        val downloads = mapOf(
+            "radarr:5" to LibraryDownload(LibraryDownloadState.Downloading, 40, 0, "Downloading"),
+            "sonarr:2" to LibraryDownload(LibraryDownloadState.Downloading, 40, 1, "Downloading"),
         )
-        fun ids(type: String, tab: LibraryTab, from: LibraryTitles = titles, live: TitleDownloads = downloads) =
+        fun ids(type: String, tab: LibraryTab, from: LibraryTitles = titles, live: Map<String, LibraryDownload> = downloads) =
             libraryCards(from, type, tab, live).map { it.item.title.id }
 
         val expected = mapOf(
@@ -336,9 +331,17 @@ class RailsTest {
         }
         val deleted = titles.copy(titles = titles.titles.map { if (it.id == 6) it.copy(status = "deleted") else it })
         assertEquals("a deleted film is not missing", emptyList<Int>(), ids("movie", LibraryTab.Missing, deleted))
-        val queued = downloads.copy(films = downloads.films + (6 to null), downloading = downloads.downloading + "radarr:6")
+        val queued = downloads + ("radarr:6" to LibraryDownload(LibraryDownloadState.Waiting, null, 0, "Queued"))
         assertEquals("a queued film is not missing", emptyList<Int>(), ids("movie", LibraryTab.Missing, live = queued))
         assertEquals(listOf(5, 6), ids("movie", LibraryTab.Downloading, live = queued))
+
+        // A show whose only download Sonarr is delaying (no percent yet) covers its one missing episode. Reading the tab,
+        // its tag or Missing from anything but libraryDownloads' entry leaves it untagged or on Missing, and turns this red.
+        val delayedOnly = titles.copy(titles = listOf(aShow(9, files = 9, viewed = 0)))
+        val delay = mapOf("sonarr:9" to LibraryDownload(LibraryDownloadState.Waiting, null, 1, "Delayed"))
+        assertEquals(emptyList<Int>(), ids("tv", LibraryTab.Missing, delayedOnly, delay))
+        val card = libraryCards(delayedOnly, "tv", LibraryTab.Downloading, delay).single()
+        assertEquals(Triple(9, 0, "Delayed"), Triple(card.item.title.id, card.downloadingPercent, card.downloadWord))
     }
 
     // Offering Continue watching or Unwatched without Plex's answer turns this red.
@@ -366,7 +369,10 @@ class RailsTest {
                 continueWatching = listOf(ContinueWatchingItem("sonarr", 1, viewOffsetMs = 600_000, durationMs = 2_400_000, episode = EpisodeRef(1, 5))),
             ),
         )
-        val downloads = TitleDownloads(films = mapOf(8 to null), shows = mapOf(2 to ShowDownloading(1, 40)), labels = mapOf("sonarr:2" to "Paused"))
+        val downloads = mapOf(
+            "radarr:8" to LibraryDownload(LibraryDownloadState.Waiting, null, 0, "Queued"),
+            "sonarr:2" to LibraryDownload(LibraryDownloadState.Waiting, 40, 1, "Paused"),
+        )
 
         val onContinue = libraryCards(titles, "tv", LibraryTab.ContinueWatching, downloads).single().item
         assertTrue(onContinue.inContinueWatching)
