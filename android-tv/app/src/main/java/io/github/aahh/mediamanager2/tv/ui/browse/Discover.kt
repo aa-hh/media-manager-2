@@ -6,9 +6,9 @@ import io.github.aahh.mediamanager2.tv.api.FilmPreview
 import io.github.aahh.mediamanager2.tv.api.ShowPreview
 import io.github.aahh.mediamanager2.tv.downloads.LibraryDownloadState
 import io.github.aahh.mediamanager2.tv.downloads.Snapshot
-import io.github.aahh.mediamanager2.tv.downloads.SubjectProgress
 import io.github.aahh.mediamanager2.tv.downloads.buildRows
 import io.github.aahh.mediamanager2.tv.downloads.label
+import io.github.aahh.mediamanager2.tv.downloads.mostUrgentEpisodes
 import io.github.aahh.mediamanager2.tv.downloads.subjectProgress
 import io.github.aahh.mediamanager2.tv.ui.components.RatingSite
 import io.github.aahh.mediamanager2.tv.ui.components.Score
@@ -151,12 +151,13 @@ fun scores(details: DiscoverDetails?): List<Score> {
  */
 fun markedRails(rails: List<Rail>, snapshot: Snapshot?, added: Map<String, Int>): List<Rail> {
     val progress = snapshot?.let { subjectProgress(it, buildRows(it)) }.orEmpty()
+    val shows = snapshot?.let { mostUrgentEpisodes(it, progress) }.orEmpty()
     return rails.map { rail ->
         rail.copy(
             items = rail.items.map { item ->
                 if (item !is RailItem.Found) return@map item
                 val id = item.result.libraryId ?: added[item.key] ?: return@map item.copy(mark = null)
-                val running = if (item.result.type == "tv") showProgress(id, snapshot, progress) else progress["movie:$id"]
+                val running = if (item.result.type == "tv") shows[id] else progress["movie:$id"]
                 val mark = if (running?.percent != null && running.state != null) {
                     val stuck = running.state == LibraryDownloadState.Stalled || running.state == LibraryDownloadState.Blocked
                     FoundMark(running.percent, stuck, running.label!!)
@@ -167,14 +168,6 @@ fun markedRails(rails: List<Rail>, snapshot: Snapshot?, added: Map<String, Int>)
             },
         )
     }
-}
-
-// A show's first unfinished download, over its episodes in the Sonarr queue, then in the open grabs.
-private fun showProgress(seriesId: Int, snapshot: Snapshot?, progress: Map<String, SubjectProgress>): SubjectProgress? {
-    if (snapshot == null) return null
-    val episodes = snapshot.queue.filter { it.service == "sonarr" && it.seriesId == seriesId }.mapNotNull { it.episodeId } +
-        snapshot.grabs.filter { it.service == "sonarr" && it.seriesId == seriesId }.flatMap { it.episodeIds }
-    return episodes.asSequence().mapNotNull { progress["episode:$it"] }.firstOrNull { it.percent != null && it.state != null }
 }
 
 enum class AddControl { Monitor, Profile, Add, Cancel }

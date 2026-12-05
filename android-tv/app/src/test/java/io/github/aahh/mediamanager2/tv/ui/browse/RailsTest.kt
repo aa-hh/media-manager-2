@@ -420,8 +420,8 @@ class RailsTest {
     private val glasshouse = managed(9, "Glasshouse", "deleted", movie = MovieFlags(false, true))
     private val shelf = listOf(wren, longField, kestrel, saltmarsh, silverLake, tallow, signalBox, appleRoad, glasshouse)
     private val shelfDownloads = mapOf(
-        "sonarr:2" to LibraryDownload(LibraryDownloadState.Stalled, 31, 1),
-        "radarr:4" to LibraryDownload(LibraryDownloadState.Downloading, 64, 0),
+        "sonarr:2" to LibraryDownload(LibraryDownloadState.Stalled, 31, 1, "Stalled"),
+        "radarr:4" to LibraryDownload(LibraryDownloadState.Downloading, 64, 0, "Downloading"),
     )
 
     // Counting a title not monitored, deleted or already downloading as needing attention, not listing a stalled download
@@ -444,7 +444,7 @@ class RailsTest {
     @Test
     fun theStalledTagCountsStalledAndBlockedTitles() {
         fun tag(vararg downloads: Pair<String, LibraryDownloadState>) =
-            libraryView(sortedLibrary(shelf), downloads.associate { (key, state) -> key to LibraryDownload(state, 50, 0) }).tag
+            libraryView(sortedLibrary(shelf), downloads.associate { (key, state) -> key to LibraryDownload(state, 50, 0, "") }).tag
         assertNull(tag("radarr:4" to LibraryDownloadState.Downloading, "radarr:3" to LibraryDownloadState.Waiting))
         assertEquals("1 stalled", tag("sonarr:2" to LibraryDownloadState.Stalled))
         assertEquals("1 blocked", tag("sonarr:2" to LibraryDownloadState.Blocked))
@@ -459,10 +459,10 @@ class RailsTest {
     @Test
     fun aLibraryCardShowsOnlyItsMostUrgentMark() {
         val missingTwo = wren
-        assertEquals(LibraryMark.DownloadProblem(31), libraryMark(missingTwo, LibraryDownload(LibraryDownloadState.Stalled, 31, 1)))
-        assertEquals(LibraryMark.DownloadProblem(100), libraryMark(kestrel, LibraryDownload(LibraryDownloadState.Blocked, 100, 0)))
+        assertEquals(LibraryMark.DownloadProblem(31), libraryMark(missingTwo, LibraryDownload(LibraryDownloadState.Stalled, 31, 1, "Stalled")))
+        assertEquals(LibraryMark.DownloadProblem(100), libraryMark(kestrel, LibraryDownload(LibraryDownloadState.Blocked, 100, 0, "Import blocked")))
         val missingThree = wren.copy(tv = TvCounts(7, 10, 10, 1))
-        assertEquals(LibraryMark.Downloading(64), libraryMark(missingThree, LibraryDownload(LibraryDownloadState.Downloading, 64, 1)))
+        assertEquals(LibraryMark.Downloading(64), libraryMark(missingThree, LibraryDownload(LibraryDownloadState.Downloading, 64, 1, "Downloading")))
         assertEquals(LibraryMark.MissingEpisodes(2), libraryMark(missingTwo, null))
         assertEquals(LibraryMark.MissingFilm, libraryMark(kestrel, null))
         assertEquals(LibraryMark.NotOutYet, libraryMark(silverLake, null))
@@ -478,7 +478,7 @@ class RailsTest {
         fun state(title: LibraryTitle, download: LibraryDownload? = null) = entryLine(LibraryEntry(title, download, null)).state
         fun plain(text: String) = listOf(LinePart(text))
         val why = LinePart(" · the Downloads page says why")
-        fun download(state: LibraryDownloadState, percent: Int?, episodes: Int = 0) = LibraryDownload(state, percent, episodes)
+        fun download(state: LibraryDownloadState, percent: Int?, episodes: Int = 0, label: String = "") = LibraryDownload(state, percent, episodes, label)
 
         assertEquals(listOf(LinePart("Stalled at 31%", LineTone.Problem), why), state(longField, download(LibraryDownloadState.Stalled, 31, 1)))
         assertEquals(listOf(LinePart("Stalled", LineTone.Problem), why), state(longField, download(LibraryDownloadState.Stalled, null, 1)))
@@ -488,7 +488,9 @@ class RailsTest {
         assertEquals(plain("Downloading 3 episodes · 40% · monitored"), state(wren, download(LibraryDownloadState.Downloading, 40, 3)))
         assertEquals(plain("Downloading 1 episode · monitored"), state(wren, download(LibraryDownloadState.Downloading, null, 1)))
         assertEquals(plain("Downloaded, being added to the library"), state(saltmarsh, download(LibraryDownloadState.Adding, 100)))
-        assertEquals(plain("Waiting to download · monitored"), state(saltmarsh, download(LibraryDownloadState.Waiting, null)))
+        // Printing anything but the Downloads page's word for a download that is not running turns this red.
+        assertEquals(plain("Paused · monitored"), state(saltmarsh, download(LibraryDownloadState.Waiting, null, label = "Paused")))
+        assertEquals(plain("Delayed · not monitored"), state(signalBox, download(LibraryDownloadState.Waiting, null, label = "Delayed")))
         assertEquals(listOf(LinePart("2 of 10 episodes missing", LineTone.Warning), LinePart(" · monitored")), state(wren))
         assertEquals(listOf(LinePart("1 of 1 episode missing", LineTone.Warning), LinePart(" · monitored")), state(wren.copy(tv = TvCounts(0, 1, 1, 1))))
         assertEquals(listOf(LinePart("Out, not here yet", LineTone.Warning), LinePart(" · monitored")), state(kestrel))

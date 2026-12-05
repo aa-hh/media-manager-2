@@ -379,27 +379,42 @@ fun titleDownloads(snapshot: Snapshot): TitleDownloads {
         value.label?.let { labels["radarr:$id"] = it }
     }
     val episodes = LinkedHashMap<Int, LinkedHashMap<Int, Int>>()
-    val mostUrgent = LinkedHashMap<Int, SubjectProgress>()
     fun add(seriesId: Int?, episodeId: Int?) {
         if (seriesId == null || episodeId == null) return
-        val value = progress["episode:$episodeId"] ?: return
-        val percent = value.percent ?: return
+        val percent = progress["episode:$episodeId"]?.percent ?: return
         episodes.getOrPut(seriesId) { LinkedHashMap() }[episodeId] = percent
-        val state = value.state ?: return
-        val current = mostUrgent[seriesId]?.state
-        if (current == null || state < current) mostUrgent[seriesId] = value
     }
     for (item in snapshot.queue) add(item.seriesId, item.episodeId)
     for (grab in snapshot.grabs) grab.episodeIds.forEach { add(grab.seriesId, it) }
     val shows = episodes.mapValues { (_, percents) -> ShowDownloading(percents.size, percents.values.sum() / percents.size) }
-    for ((seriesId, value) in mostUrgent) value.label?.let { labels["sonarr:$seriesId"] = it }
+    for ((seriesId, value) in mostUrgentEpisodes(snapshot, progress)) value.label?.let { labels["sonarr:$seriesId"] = it }
     return TitleDownloads(films, shows, labels)
+}
+
+/**
+ * Each show's most urgent download by Sonarr id: of its episodes with a percent and a state, in the queue then the open
+ * grabs, the one whose state comes first in [LibraryDownloadState]'s order (the first such episode on a tie).
+ */
+fun mostUrgentEpisodes(snapshot: Snapshot, progress: Map<String, SubjectProgress>): Map<Int, SubjectProgress> {
+    val result = LinkedHashMap<Int, SubjectProgress>()
+    fun add(seriesId: Int?, episodeId: Int?) {
+        if (seriesId == null || episodeId == null) return
+        val value = progress["episode:$episodeId"] ?: return
+        if (value.percent == null) return
+        val state = value.state ?: return
+        val current = result[seriesId]?.state
+        if (current == null || state < current) result[seriesId] = value
+    }
+    for (item in snapshot.queue) add(item.seriesId, item.episodeId)
+    for (grab in snapshot.grabs) grab.episodeIds.forEach { add(grab.seriesId, it) }
+    return result
 }
 
 // The one download state every TV page reads, most urgent first; null means not a download any more.
 enum class LibraryDownloadState { Stalled, Blocked, Downloading, Adding, Waiting }
 
-data class LibraryDownload(val state: LibraryDownloadState, val percent: Int?, val episodes: Int)
+/** [label] is the printed word of the first download in [state], from [downloadWord]. */
+data class LibraryDownload(val state: LibraryDownloadState, val percent: Int?, val episodes: Int, val label: String)
 
 /** Keyed `radarr:<movie id>` and `sonarr:<series id>`; a title with nothing downloading is left out. */
 fun libraryDownloads(snapshot: Snapshot): Map<String, LibraryDownload> {
@@ -418,11 +433,12 @@ fun libraryDownloads(snapshot: Snapshot): Map<String, LibraryDownload> {
 
     val result = LinkedHashMap<String, LibraryDownload>()
     for ((title, byKey) in subjects) {
-        val kept = byKey.mapNotNull { (key, value) -> value.state?.let { Triple(key, it, value.percent) } }
+        val kept = byKey.mapNotNull { (key, value) -> value.state?.let { Triple(key, it, value) } }
         val state = kept.minOfOrNull { it.second } ?: continue
-        val percents = kept.filter { it.second == state }.mapNotNull { it.third }
+        val inState = kept.filter { it.second == state }
+        val percents = inState.mapNotNull { it.third.percent }
         val percent = if (percents.isEmpty()) null else percents.sum() / percents.size
-        result[title] = LibraryDownload(state, percent, kept.count { it.first.startsWith("episode:") })
+        result[title] = LibraryDownload(state, percent, kept.count { it.first.startsWith("episode:") }, inState.first().third.label!!)
     }
     return result
 }

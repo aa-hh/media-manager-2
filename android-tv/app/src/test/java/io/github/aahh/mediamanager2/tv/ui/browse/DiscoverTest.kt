@@ -153,6 +153,14 @@ class DiscoverTest {
 
         val showQueue = listOf(QueueItem("sonarr", 2, downloadId = hash, episodeId = 11, seriesId = 7))
         assertEquals(FoundMark(64), marked(card("tv", libraryId = 7), Snapshot(listOf(running), showQueue)).mark)
+        // Taking a show's first episode instead of its most urgent one, as the TV tab does, turns this red.
+        val otherHash = "EF".repeat(20)
+        val twoEpisodes = Snapshot(
+            listOf(running, running.copy(hash = otherHash, completedBytes = 300)),
+            showQueue + QueueItem("sonarr", 3, downloadId = otherHash, episodeId = 12, seriesId = 7),
+            problems = listOf(Problem(1, "stalled", ProblemSubject("torrent", null, otherHash), otherHash, "handling")),
+        )
+        assertEquals(FoundMark(30, stuck = true, word = "Stalled"), marked(card("tv", libraryId = 7), twoEpisodes).mark)
 
         assertNull(marked(card(), Snapshot(listOf(running), filmQueue)).mark)
 

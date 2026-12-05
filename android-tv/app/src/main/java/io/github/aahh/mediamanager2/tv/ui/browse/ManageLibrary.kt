@@ -154,7 +154,7 @@ fun entryLine(entry: LibraryEntry): StateLine {
         d?.state == LibraryDownloadState.Downloading ->
             listOf(LinePart("Downloading ${plural(d.episodes, "episode", "episodes")}" + (if (p == null) "" else " · $p%") + m))
         d?.state == LibraryDownloadState.Adding -> listOf(LinePart("Downloaded, being added to the library"))
-        d?.state == LibraryDownloadState.Waiting -> listOf(LinePart("Waiting to download$m"))
+        d?.state == LibraryDownloadState.Waiting -> listOf(LinePart(d.label + m))
         missing > 0 -> {
             val total = title.tv!!.episodeCount
             listOf(LinePart("$missing of $total ${if (total == 1) "episode" else "episodes"} missing", LineTone.Warning), LinePart(" · monitored"))

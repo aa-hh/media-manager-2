@@ -31,6 +31,7 @@ import io.github.aahh.mediamanager2.tv.api.MovieDetail
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsFeed
 import io.github.aahh.mediamanager2.tv.downloads.DownloadsState
 import io.github.aahh.mediamanager2.tv.downloads.buildRows
+import io.github.aahh.mediamanager2.tv.downloads.label
 import io.github.aahh.mediamanager2.tv.downloads.subjectProgress
 import io.github.aahh.mediamanager2.tv.ui.Route
 import io.github.aahh.mediamanager2.tv.ui.Tokens
@@ -153,10 +154,11 @@ fun FilmScreen(movieId: Int, library: LibraryApi, downloads: DownloadsFeed?, onN
                 Text(playLine.line1, style = TvText.pageBody, color = Tokens.mutedForeground)
                 playLine.line2?.let { Text(it, style = TvText.pageBody, color = Tokens.mutedForeground) }
             }
-            if (live != null) {
+            val liveLabel = live?.label
+            if (live != null && liveLabel != null) {
                 val percent = live.percent ?: 0
                 Spacer(Modifier.height(12.dp))
-                Text("${live.word.replaceFirstChar { it.uppercase() }} $percent%", style = TvText.episodeStatus, color = Tokens.live)
+                Text("$liveLabel $percent%", style = TvText.episodeStatus, color = Tokens.live)
                 Spacer(Modifier.height(6.dp))
                 ProgressBar(percent / 100f, Modifier.width(240.dp), color = Tokens.live)
             }
