@@ -6,6 +6,7 @@
 #   sh scripts/tv-measure.sh cold [runs=3]
 #   sh scripts/tv-measure.sh state
 #   sh scripts/tv-measure.sh summarize <gfxinfo-dump-file>
+#   sh scripts/tv-measure.sh medians < summarize-lines
 #
 # run: fixed key sequences, presses 0.35 s apart. Before each one the app's
 #   frame counters are reset (dumpsys gfxinfo <pkg> reset); after it, gfxinfo
@@ -17,7 +18,7 @@
 #   4 DOWN, 4 UP, then BACK to Home. Start where home starts.
 # cold: force-stop, then am start -W, per run; prints the launch times and medians.
 # state: the package's compile status, version name and code.
-# summarize: reads one saved dump; no TV needed.
+# summarize: reads one saved dump; medians: median and range of summarize lines. No TV needed.
 #
 # Key rules, fixed here with no override:
 # - Only DPAD_LEFT/RIGHT/UP/DOWN and BACK are sent. The one exception is a
@@ -29,13 +30,13 @@
 # - cold closes the "new version is ready" notice only with BACK, and only
 #   when focus is on "Later".
 #
-# Settings: ADB (adb path), TV_SERIAL (adb serial), TV_PKG (package name).
+# Settings: ADB (adb path; default from ANDROID_HOME), ANDROID_TV_DEVICE (adb serial, as android-tv.sh), TV_PKG (package name).
 # Over 16.7/33/50 ms counts come from the gfxinfo histogram, which covers every
 # frame since the reset; framestats keeps only the last 120 frames.
 set -eu
 
-ADB=${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}
-TV_SERIAL=${TV_SERIAL:-192.168.4.100:5555}
+ADB=${ADB:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb}
+TV_SERIAL=${ANDROID_TV_DEVICE:-192.168.4.100:5555}
 TV_PKG=${TV_PKG:-io.github.aahh.mediamanager2.tv}
 GAP=0.35
 MENU_GAP=0.45
@@ -192,6 +193,9 @@ summarize)
     [ $# -eq 1 ] && [ -f "$1" ] || die "usage: summarize <gfxinfo-dump-file>"
     summarize < "$1"
     ;;
+medians)
+    medians
+    ;;
 run)
     page=${1:-}; RUNS=${2:-3}; TAG=${3:-$(date +%Y%m%d-%H%M%S)}
     case "$page" in home | discover) ;; *) die "usage: run <home|discover> [runs] [tag]" ;; esac
@@ -244,7 +248,7 @@ state)
     tv dumpsys package "$TV_PKG" | tr -d '\r' | grep -E 'versionName=|versionCode=' | sed 's/^ *//' | sort -u
     ;;
 *)
-    sed -n '2,8p' "$0" >&2
+    sed -n '2,9p' "$0" >&2
     exit 2
     ;;
 esac

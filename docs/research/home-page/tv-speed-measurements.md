@@ -182,4 +182,4 @@ sh scripts/tv-measure.sh cold 3
 sh scripts/tv-measure.sh summarize <dump>     # one saved run, no TV needed
 ```
 
-`TV_MEASURE_OUT` names the folder for raw dumps (default: a new temporary folder, printed at the start). `TV_SERIAL`, `TV_PKG` and `ADB` pick the device, package and adb. The script stops before a sequence if the app is not in front, the update notice is on screen, or the side menu has focus. ffb655a and bd1eca6 were measured with six runs per sequence (`run home 6`, `run discover 6`).
+`TV_MEASURE_OUT` names the folder for raw dumps (default: a new temporary folder, printed at the start). `ANDROID_TV_DEVICE` (the same setting `scripts/android-tv.sh install` reads), `TV_PKG` and `ADB` pick the device, package and adb. The script stops before a sequence if the app is not in front, the update notice is on screen, or the side menu has focus. ffb655a and bd1eca6 were measured with six runs per sequence (`run home 6`, `run discover 6`).
