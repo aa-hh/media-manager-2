@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.util.zip.ZipFile
 
 sealed interface InstallResult {
     /** Android's "Install unknown apps" page for this app is open; the owner allows it and presses Update now again. */
@@ -46,6 +47,18 @@ class UpdateInstaller(private val context: Context, private val client: OkHttpCl
                     if (!response.isSuccessful) error("GitHub answered ${response.code}")
                     apk.outputStream().use { response.body.byteStream().copyTo(it) }
                 }
+                val profile = update.profileUrl?.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }?.let { url ->
+                    val file = File(folder, "media-manager-2-tv-${update.versionCode}.dm")
+                    runCatching {
+                        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                            if (!response.isSuccessful) error("GitHub answered ${response.code}")
+                            file.outputStream().use { response.body.byteStream().copyTo(it) }
+                        }
+                        // Android fails the whole install on a .dm it cannot read, so an unreadable one is dropped here.
+                        ZipFile(file).use { requireNotNull(it.getEntry("primary.prof")) }
+                        file
+                    }.onFailure { file.delete() }.getOrNull()
+                }
                 val installer = context.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setAppPackageName(context.packageName)
@@ -56,6 +69,13 @@ class UpdateInstaller(private val context: Context, private val client: OkHttpCl
                     session.openWrite("update.apk", 0, apk.length()).use { out ->
                         apk.inputStream().use { it.copyTo(out) }
                         session.fsync(out)
+                    }
+                    if (profile != null) {
+                        // Must be named like update.apk for Android to pair the profile with it.
+                        session.openWrite("update.dm", 0, profile.length()).use { out ->
+                            profile.inputStream().use { it.copyTo(out) }
+                            session.fsync(out)
+                        }
                     }
                     // Mutable, because the installer adds its status and, when it needs the owner, the confirm screen.
                     val status = PendingIntent.getBroadcast(
