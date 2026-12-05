@@ -242,4 +242,32 @@ class SearchTest {
         assertEquals("A. B.", searchNote(SearchState("glass", cards, SearchStatus.Done, listOf("A.", "B."))))
         assertNull(searchNote(SearchState("glass", cards, SearchStatus.Done)))
     }
+
+    // Starting a restored runner empty, asking again for text it already holds, or restoring an unfinished search or one
+    // for other text turns this red.
+    @Test
+    fun aKeptSearchShowsAtOnceWithoutAskingAgain() = runTest {
+        val kept = SearchState("gl", SearchGroups(library = listOf(row("radarr:1", libraryId = 1))), SearchStatus.Done)
+        val fake = FakeSearch()
+        val runner = SearchRunner(fake::search, backgroundScope, kept)
+        assertEquals(kept, runner.state.value)
+
+        runner.type("gl")
+        runner.submit()
+        advanceTimeBy(SEARCH_WAIT_MS + 1)
+        runCurrent()
+        assertEquals(emptyList<String>(), fake.asked)
+        assertEquals(kept, runner.state.value)
+
+        runner.type("heat")
+        advanceTimeBy(SEARCH_WAIT_MS)
+        runCurrent()
+        assertEquals(listOf("heat"), fake.asked)
+
+        assertEquals(kept, searchToRestore(kept, "gl"))
+        assertEquals(kept, searchToRestore(kept, "  gl "))
+        assertNull(searchToRestore(kept, "heat"))
+        assertNull(searchToRestore(kept.copy(status = SearchStatus.Loading), "gl"))
+        assertNull(searchToRestore(null, "gl"))
+    }
 }

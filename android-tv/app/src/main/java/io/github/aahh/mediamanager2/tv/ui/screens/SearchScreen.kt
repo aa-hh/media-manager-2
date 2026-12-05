@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -34,8 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,12 +52,14 @@ import androidx.tv.material3.Text
 import io.github.aahh.mediamanager2.tv.api.BrowseApi
 import io.github.aahh.mediamanager2.tv.api.LibraryApi
 import io.github.aahh.mediamanager2.tv.api.SearchResult
+import io.github.aahh.mediamanager2.tv.api.ServerClient
 import io.github.aahh.mediamanager2.tv.ui.FilmRoute
 import io.github.aahh.mediamanager2.tv.ui.Route
 import io.github.aahh.mediamanager2.tv.ui.ShowRoute
 import io.github.aahh.mediamanager2.tv.ui.Tokens
 import io.github.aahh.mediamanager2.tv.ui.browse.RailCard
 import io.github.aahh.mediamanager2.tv.ui.browse.SearchRunner
+import io.github.aahh.mediamanager2.tv.ui.browse.SearchState
 import io.github.aahh.mediamanager2.tv.ui.browse.SearchStatus
 import io.github.aahh.mediamanager2.tv.ui.browse.openRoute
 import io.github.aahh.mediamanager2.tv.ui.browse.rememberEdgeSpec
@@ -58,17 +67,23 @@ import io.github.aahh.mediamanager2.tv.ui.browse.resultLine
 import io.github.aahh.mediamanager2.tv.ui.browse.searchCard
 import io.github.aahh.mediamanager2.tv.ui.browse.searchMessage
 import io.github.aahh.mediamanager2.tv.ui.browse.searchNote
+import io.github.aahh.mediamanager2.tv.ui.browse.searchToRestore
 import io.github.aahh.mediamanager2.tv.ui.components.ButtonKind
 import io.github.aahh.mediamanager2.tv.ui.components.TvButton
 import io.github.aahh.mediamanager2.tv.ui.components.TvText
 import io.github.aahh.mediamanager2.tv.ui.components.TvTextField
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+// The last search a library card was opened from, kept in memory so coming back from its title page draws at once.
+private var kept: Pair<ServerClient, SearchState>? = null
 
 /**
  * Search: the field at the top, focused when the page opens, then results as the user types, in one row of poster cards
  * under two headings, the library's first. No card has text under it; the focused card is named on one line under the
  * field. OK opens a library title's page, or the add dialog for a title not in the library. The waiting, cancelling and
- * grouping are in `ui/browse/Search.kt`.
+ * grouping are in `ui/browse/Search.kt`. Down from the field goes to the first card, and Back from a library title's
+ * page shows the kept results at once.
  * FINAL frames: T03a A5, T03d C4 (nothing found). The focused card's line is the owner's 4 Dec 2026 change (no text
  * under cards) and has no frame yet.
  */
@@ -76,15 +91,21 @@ import kotlinx.coroutines.flow.first
 @Composable
 fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> Unit) {
     val scope = rememberCoroutineScope()
-    val runner = remember(browse) { SearchRunner({ term, onAnswer -> browse.search(term, onAnswer) }, scope) }
-    val state by runner.state.collectAsState()
     var text by rememberSaveable { mutableStateOf("") }
-    // The card last opened, so Back from its page puts focus on it instead of in the field.
+    val currentBrowse by rememberUpdatedState(browse)
+    val runner = remember {
+        val restored = searchToRestore(kept?.takeIf { it.first === library.client }?.second, text)
+        SearchRunner({ term, onAnswer -> currentBrowse.search(term, onAnswer) }, scope, restored ?: SearchState())
+    }
+    val state by runner.state.collectAsState()
+    // The card last opened, so Back from its page puts focus on it instead of in the field. Back from a library title's
+    // page shows the kept results at once.
     var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
     var focusedCard by remember { mutableStateOf<SearchResult?>(null) }
     var adding by remember { mutableStateOf<SearchResult?>(null) }
     val field = remember { FocusRequester() }
     val openedCard = remember { FocusRequester() }
+    val firstCard = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // Set when a title page opens: the page stays composed while it fades out, so the focus effects must not run.
     var leaving by remember { mutableStateOf(false) }
@@ -110,7 +131,8 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
             val focused = runCatching { openedCard.requestFocus() }.getOrDefault(false)
             openedKey = null
             if (!focused) runCatching { field.requestFocus() }
-        } else if (state.status == SearchStatus.Done || state.status == SearchStatus.Failed || state.status == SearchStatus.Offline) {
+        } else if (runner.state.value.status != SearchStatus.Loading) {
+            // The runner's own value: on return the first effect has already set Loading, which `state` shows a frame later.
             openedKey = null
             runCatching { field.requestFocus() }
         }
@@ -140,7 +162,22 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
                 }
             },
             label = "Search",
-            modifier = Modifier.padding(start = 120.dp, top = 27.dp).width(440.dp),
+            modifier = Modifier
+                .padding(start = 120.dp, top = 27.dp)
+                .width(440.dp)
+                .focusProperties { canFocus = openedKey == null }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown && cards.isNotEmpty()) {
+                        scope.launch {
+                            list.scrollToItem(0)
+                            snapshotFlow { list.layoutInfo.visibleItemsInfo.any { it.index == 0 } }.first { it }
+                            runCatching { firstCard.requestFocus() }
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
                 runner.submit()
@@ -205,6 +242,7 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
                                     if (route != null) {
                                         openedKey = result.key
                                         leaving = true
+                                        kept = library.client to state
                                         onNavigate(route)
                                     } else {
                                         adding = result
@@ -213,7 +251,8 @@ fun SearchScreen(browse: BrowseApi, library: LibraryApi, onNavigate: (Route) -> 
                                 onChanged = {},
                                 modifier = Modifier
                                     .onFocusChanged { if (it.hasFocus) focusedCard = result }
-                                    .then(if (result.key == openedKey) Modifier.focusRequester(openedCard) else Modifier),
+                                    .then(if (result.key == openedKey) Modifier.focusRequester(openedCard) else Modifier)
+                                    .then(if (index == 0) Modifier.focusRequester(firstCard) else Modifier),
                                 width = 127.dp,
                                 caption = false,
                             )

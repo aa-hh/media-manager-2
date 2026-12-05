@@ -112,6 +112,10 @@ fun searchMessage(state: SearchState): SearchMessage? {
     }
 }
 
+/** The kept results to show again for [text]: only a finished search for the same cleaned text, otherwise null. */
+fun searchToRestore(kept: SearchState?, text: String): SearchState? =
+    kept?.takeIf { it.status == SearchStatus.Done && it.term != null && it.term == searchTerm(text) }
+
 /** The one line under the cards: why the list may be incomplete. Null without cards, or with nothing to say. */
 fun searchNote(state: SearchState): String? {
     if (state.groups.cards.isEmpty()) return null
@@ -130,8 +134,9 @@ fun searchNote(state: SearchState): String? {
 class SearchRunner(
     private val search: suspend (String, (SearchAnswer) -> Unit) -> ApiResult<SearchAnswer>,
     private val scope: CoroutineScope,
+    initial: SearchState = SearchState(),
 ) {
-    private val mutableState = MutableStateFlow(SearchState())
+    private val mutableState = MutableStateFlow(initial)
     val state: StateFlow<SearchState> = mutableState.asStateFlow()
 
     private var wait: Job? = null
