@@ -29,6 +29,8 @@ export type SearchCandidate = {
   position?: number;
   // 0 to 1: how often the owner opened this title after typing this text before.
   pastPicks?: number;
+  // TMDB's popularity figure, used only when there are no votes.
+  popularity?: number | null;
 };
 
 export type RankedCandidate<T extends SearchCandidate> = {
@@ -84,6 +86,13 @@ const dice = (a: Set<string>, b: Set<string>): number => {
   return (2 * shared) / (a.size + b.size);
 };
 
+// 0 to 1: vote counts when there are any, otherwise TMDB's popularity figure, which counts as full at 300.
+export const popularityValue = (votes: number | null, popularity: number | null | undefined): number => {
+  if (votes !== null && votes > 0) return Math.min(1, Math.log(1 + votes) / Math.log(1 + VOTES_FOR_FULL_POPULARITY));
+  if (popularity !== null && popularity !== undefined) return Math.min(1, Math.log(1 + popularity) / Math.log(301));
+  return 0;
+};
+
 const fade = (now: number, at: number): number => 2 ** (-Math.abs(now - at) / NEWNESS_HALF_LIFE_MS);
 
 export const rankSearch = <T extends SearchCandidate>(text: string, candidates: T[], now: number): RankedCandidate<T>[] => {
@@ -112,7 +121,7 @@ export const rankSearch = <T extends SearchCandidate>(text: string, candidates: 
       if (candidate.position === undefined) continue;
       best = { share: 0, level: 0, similarity: 1 / (1 + candidate.position), penalty: 0, text: 0 };
     }
-    const popularity = candidate.votes === null ? 0 : Math.min(1, Math.log(1 + candidate.votes) / Math.log(1 + VOTES_FOR_FULL_POPULARITY));
+    const popularity = popularityValue(candidate.votes, candidate.popularity);
     const dates = [candidate.releasedAt, candidate.nextReleaseAt].filter((at): at is number => at !== null);
     const newness = dates.length === 0 ? 0 : Math.max(...dates.map((at) => fade(now, at)));
     const pastPicks = candidate.pastPicks ?? 0;

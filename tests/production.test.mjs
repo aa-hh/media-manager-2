@@ -3599,6 +3599,53 @@ test('the TMDB client sends the key only to TMDB, parses partial replies and cac
       assert.equal(JSON.stringify(failure).includes(key), false, failure.kind);
     }
   });
+
+  // Sending another parameter or year field, or caching a popular page, turns this red.
+  await t.test('a popular page sends exactly the year, vote and page parameters and is never cached', async () => {
+    const { tmdb, calls } = connect(() => json({ total_pages: 3, results: [{ id: 1, title: 'Film', vote_count: 9 }] }));
+    for (const [mediaType, yearField] of [['movie', 'primary_release_year'], ['tv', 'first_air_date_year']]) {
+      const before = calls.length;
+      const result = await tmdb.popularPage(mediaType, 1999, 6, 2);
+      assert.equal(result.kind, 'ok');
+      assert.equal(result.value.totalPages, 3);
+      assert.equal(result.value.results[0].mediaType, mediaType);
+      await tmdb.popularPage(mediaType, 1999, 6, 2);
+      assert.equal(calls.length, before + 2);
+      const url = calls.at(-1);
+      assert.equal(url.pathname, `/3/discover/${mediaType}`);
+      assert.deepEqual(Object.fromEntries(url.searchParams), {
+        sort_by: 'vote_count.desc', 'vote_count.gte': '6', page: '2', [yearField]: '1999', api_key: key,
+      });
+    }
+  });
+
+  // Keeping a person, reading a show's name or date fields as missing, or using the list type over an item's own type turns this red.
+  await t.test('a title search drops people and maps films and shows', async () => {
+    const { tmdb, calls } = connect(() => json({ total_pages: 1, results: [
+      { media_type: 'person', id: 9, name: 'Somebody' },
+      { media_type: 'movie', id: 1, title: 'Heat', original_title: 'Heat', release_date: '1995-12-15', popularity: 40.5, vote_count: 7000, vote_average: 7.9, poster_path: '/h.jpg', overview: 'Crime.' },
+      { media_type: 'tv', id: 2, name: 'Dark', original_name: 'Dark', first_air_date: '2017-12-01', vote_count: 6000 },
+      { media_type: 'movie', title: 'No id' },
+    ] }));
+    assert.deepEqual(await tmdb.searchMulti('he at'), { kind: 'ok', value: { totalPages: 1, results: [
+      { id: 1, mediaType: 'movie', title: 'Heat', originalTitle: 'Heat', overview: 'Crime.', posterPath: '/h.jpg', date: '1995-12-15', popularity: 40.5, voteCount: 7000, voteAverage: 7.9 },
+      { id: 2, mediaType: 'tv', title: 'Dark', originalTitle: 'Dark', overview: null, posterPath: null, date: '2017-12-01', popularity: null, voteCount: 6000, voteAverage: null },
+    ] } });
+    assert.equal(calls[0].pathname, '/3/search/multi');
+    assert.equal(calls[0].searchParams.get('query'), 'he at');
+  });
+
+  // Asking TMDB before a key is saved, or reporting a key that is not there, turns this red.
+  await t.test('without a key the three new reads answer not configured and send nothing', async () => {
+    const { deleteSetting } = await import(settingsModuleUrl);
+    deleteSetting(database, 'credentials', 'tmdb.apiKey');
+    const { tmdb, calls } = connect(() => assert.fail('unexpected request'));
+    assert.equal(tmdb.configured(), false);
+    for (const result of [await tmdb.popularPage('movie', 2000, 6, 1), await tmdb.dailyPage('trending', 1), await tmdb.searchMulti('heat')]) {
+      assert.equal(result.kind, 'not_configured');
+    }
+    assert.equal(calls.length, 0);
+  });
 });
 
 test('the Trakt check sends the Client ID only to Trakt and classifies each answer', async (t) => {
@@ -10066,6 +10113,12 @@ test('search ranking orders by words matched, then owned, then score', async () 
       ],
       order: ['tmdb:2', 'tmdb:0', 'tmdb:1'],
     },
+    // Leaving TMDB's popularity out of the score for a title without votes turns this red.
+    {
+      text: 'heat',
+      candidates: [title('tmdb:1', ['heat'], { popularity: 2 }), title('tmdb:2', ['heat'], { popularity: 40 })],
+      order: ['tmdb:2', 'tmdb:1'],
+    },
   ];
   for (const { text, candidates, order, shares, levels, scores } of cases) {
     const ranked = rankSearch(text, candidates, now);
@@ -10079,6 +10132,147 @@ test('search ranking orders by words matched, then owned, then score', async () 
   // Leaving SEARCH_WEIGHTS.pastPicks times the candidate's pastPicks out of the score turns this red.
   const [picked, plain] = rankSearch('arrival', [title('tmdb:1', ['arrival'], { pastPicks: 1 }), title('tmdb:2', ['arrival'])], now);
   assert.ok(Math.abs(picked.score - plain.score - 0.20) < 1e-9, `${picked.score} against ${plain.score}`);
+});
+
+test('the popular-titles copy is fetched whole, written in popularity order and searched from the front', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { deleteSetting, setSetting } = await import(settingsModuleUrl);
+  const { getPreference } = await import(preferencesModuleUrl);
+  const { createTmdb } = await import(tmdbModuleUrl);
+  const { createPopularTitles } = await import(new URL('../dist/server/popularTitles.js', import.meta.url).href);
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-popular-'));
+  const database = openDatabase(join(root, 'media-manager.sqlite'));
+  t.after(async () => {
+    database.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const day = 24 * 60 * 60_000;
+  let clock = Date.parse('2026-12-13T00:00:00Z');
+  const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+  // 600 films called "Star 1" to "Star 600" in 2000, most voted first; one well-voted film in 2014; one barely voted show called "Star".
+  const catalogue = {
+    'movie:2000': Array.from({ length: 600 }, (_, index) => ({ id: index + 1, title: `Star ${index + 1}`, vote_count: 9999 - index })),
+    'movie:2014': [{ id: 1000, title: 'Interstellar', release_date: '2014-11-05', vote_count: 5000, poster_path: '/i.jpg' }],
+    'tv:1990': [{ id: 7, name: 'Star', first_air_date: '1990-01-01', vote_count: 3, popularity: 0.1 }],
+  };
+  const daily = [
+    { media_type: 'movie', id: 99999, title: 'Star Daily', popularity: 50 },
+    { media_type: 'movie', id: 1, title: 'Star 1', vote_count: 9999 },
+    { media_type: 'person', id: 5, name: 'Star Person' },
+  ];
+  let dailyOn = false;
+  let failing = () => false;
+  let gate = Promise.resolve();
+  const calls = [];
+  const tmdb = createTmdb(database, { fetch: async (url) => {
+    const asked = new URL(String(url));
+    calls.push(asked);
+    await gate;
+    const page = Number(asked.searchParams.get('page'));
+    if (asked.pathname.startsWith('/3/discover/')) {
+      const type = asked.pathname.split('/').at(-1);
+      const year = Number(asked.searchParams.get(type === 'movie' ? 'primary_release_year' : 'first_air_date_year'));
+      if (failing(type, year, page)) return new Response('', { status: 500 });
+      const all = catalogue[`${type}:${year}`] ?? [];
+      return json({ total_pages: Math.ceil(all.length / 200), results: all.slice((page - 1) * 200, page * 200) });
+    }
+    return json({ total_pages: 1, results: dailyOn && asked.pathname === '/3/trending/all/day' && page === 1 ? daily : [] });
+  } });
+  const waits = [];
+  const popular = createPopularTitles({ database, tmdb, now: () => clock, wait: async (ms) => { waits.push(ms); }, pause: async () => {} });
+  const count = () => database.prepare('SELECT COUNT(*) AS count FROM popular_titles').get().count;
+  const keys = (text) => popular.find(text).map((entry) => entry.key);
+  const preferences = () => ['search.popularBuiltAt', 'search.popularDailyAt', 'search.popularVersion'].map((key) => getPreference(database, key));
+  const discoverCalls = (from) => calls.slice(from).filter((url) => url.pathname.startsWith('/3/discover/'));
+
+  // Asking TMDB before checking for a key turns this red.
+  await popular.refresh();
+  assert.equal(calls.length, 0);
+
+  // Reading the key once at startup, or skipping a release year from 1874 to next year, turns this red.
+  setSetting(database, 'credentials', 'tmdb.apiKey', 'tmdb-key');
+  await popular.refresh();
+  assert.equal(count(), 602);
+  assert.equal(getPreference(database, 'search.popularBuiltAt'), String(clock));
+  for (const [type, field] of [['movie', 'primary_release_year'], ['tv', 'first_air_date_year']]) {
+    const years = new Set(discoverCalls(0).filter((url) => url.pathname.endsWith(type)).map((url) => Number(url.searchParams.get(field))));
+    assert.equal(years.size, 2027 - 1874 + 1);
+    assert.ok(years.has(1874) && years.has(2027), type);
+  }
+
+  // Numbering names in fetch order instead of popularity order, dropping the 500 limit, or leaving out the exact-name lookup turns this red.
+  assert.deepEqual(
+    database.prepare('SELECT name FROM popular_names ORDER BY id').all().map((row) => row.name),
+    [...Array.from({ length: 600 }, (_, index) => `star ${index + 1}`), 'interstellar', 'star'],
+  );
+  const star = keys('star');
+  assert.equal(star.length, 501);
+  assert.deepEqual(star.slice(0, 500), Array.from({ length: 500 }, (_, index) => `tmdb:${index + 1}`));
+  assert.equal(star[500], 'tmdb-tv:7');
+
+  // Leaving out the three-letter-run query when few titles match, or returning the wrong columns or key, turns this red.
+  assert.deepEqual(popular.find('intrestellar'), [{
+    id: 10_600, key: 'tmdb:1000', type: 'movie', tmdbId: 1000, title: 'Interstellar', originalTitle: null, year: 2014,
+    releasedAt: Date.parse('2014-11-05'), popularity: null, votes: 5000, rating: null, posterPath: '/i.jpg',
+    sortTitle: 'interstellar', names: [{ name: 'interstellar', weight: 1 }],
+  }]);
+
+  // Writing daily titles after the whole copy, rebuilding instead of adding, or inserting a title already in the copy turns this red.
+  clock += day + 1;
+  dailyOn = true;
+  let before = calls.length;
+  await popular.refresh();
+  assert.deepEqual(discoverCalls(before), []);
+  assert.equal(calls.length - before, 10);
+  assert.equal(count(), 603);
+  assert.equal(keys('star')[0], 'tmdb:99999');
+
+  // Clearing the copy before every page has arrived turns this red.
+  const shown = keys('star');
+  clock += 7 * day;
+  let open;
+  gate = new Promise((resolve) => { open = resolve; });
+  const running = popular.refresh();
+  for (let turn = 0; turn < 5; turn += 1) await drain();
+  assert.ok(discoverCalls(before).length > 0);
+  assert.deepEqual(keys('star'), shown);
+  open();
+  gate = Promise.resolve();
+  await running;
+  assert.equal(getPreference(database, 'search.popularBuiltAt'), String(clock));
+
+  // Treating rows without search.popularBuiltAt as a finished copy turns this red.
+  database.prepare("DELETE FROM preferences WHERE key = 'search.popularBuiltAt'").run();
+  before = calls.length;
+  await popular.refresh();
+  assert.ok(discoverCalls(before).length > 0);
+  assert.equal(getPreference(database, 'search.popularBuiltAt'), String(clock));
+
+  // Retrying a failed page fewer or more than three times, or touching the copy before the fetch succeeds, turns this red.
+  clock += 7 * day + 1;
+  const kept = { titles: count(), found: keys('star'), preferences: preferences() };
+  failing = (type, year, page) => type === 'movie' && year === 2000 && page === 2;
+  waits.length = 0;
+  before = calls.length;
+  await assert.rejects(popular.refresh());
+  assert.deepEqual(waits, [5000, 5000]);
+  assert.equal(discoverCalls(before).filter((url) => url.pathname === '/3/discover/movie'
+    && url.searchParams.get('primary_release_year') === '2000' && url.searchParams.get('page') === '2').length, 3);
+  assert.deepEqual({ titles: count(), found: keys('star'), preferences: preferences() }, kept);
+  failing = () => false;
+
+  // Clearing a key-less copy before 180 days, searching it without a key, or keeping it past 180 days turns this red.
+  deleteSetting(database, 'credentials', 'tmdb.apiKey');
+  for (let turn = 0; turn < 5; turn += 1) await drain();
+  before = calls.length;
+  await popular.refresh();
+  assert.equal(count(), kept.titles);
+  assert.deepEqual(popular.find('star'), []);
+  clock += 180 * day;
+  await popular.refresh();
+  assert.equal(count(), 0);
+  assert.equal(getPreference(database, 'search.popularBuiltAt'), undefined);
+  assert.equal(calls.length, before);
 });
 
 // Routing an identifier to the wrong service, letting one failed service hide the other's results, sorting library matches after new ones, passing a service-local or full-size image URL to the browser, holding the faster service's results until the slower one answers, taking a library title's file count from its lookup record (Sonarr's says zero) or a stored answer, or caching a failed lookup or serving one past ten minutes breaks search.
@@ -10345,6 +10539,185 @@ test('search answers from the library index first, then adds Sonarr and Radarr r
   assert.deepEqual(keys(punctuation).sort(), ['tmdb:329865', 'tmdb:438631', 'tvdb:2', 'tvdb:371980']);
 });
 
+// Asking TMDB before the first line is written, leaving the popular-titles copy out of it, listing a title twice or a person,
+// showing an owned TMDB hit as TMDB's row, asking Sonarr and Radarr while TMDB is the source, waiting on a search too short to
+// look up, searching TMDB for a cancelled request, or sending an id search to TMDB instead of Sonarr turns this red.
+test('search with a TMDB key answers from the library and the popular-titles copy, then adds TMDB search rows below', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { setSetting } = await import(settingsModuleUrl);
+  const { parseMovie, parseSeries } = await import(arrModuleUrl);
+  const { createSearch, createSearchRoutes, REMOTE_SEARCH_DELAY_MS } = await import(searchModuleUrl);
+  const { rebuildSearchIndexIfNeeded } = await import(new URL('../dist/server/searchIndex.js', import.meta.url).href);
+  const { createTitleStore } = await import(titleStoreModuleUrl);
+  const { createTmdb } = await import(tmdbModuleUrl);
+  const { createPopularTitles } = await import(new URL('../dist/server/popularTitles.js', import.meta.url).href);
+  const root = await mkdtemp(join(tmpdir(), 'media-manager-2-search-tmdb-'));
+  const database = openDatabase(join(root, 'media-manager.sqlite'));
+  t.after(async () => {
+    database.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const START = 1_800_000_000_000;
+  const libraryCopy = database.prepare('INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  // Sonarr holds "Dune: Prophecy" as "Prophecy", so only its TMDB id ties it to TMDB's row.
+  for (const [service, record] of [
+    ['radarr', parseMovie({ id: 3, title: 'Dune', year: 2021, tmdbId: 438631, hasFile: true })],
+    ['radarr', parseMovie({ id: 4, title: 'Dunkirk', year: 2017, tmdbId: 374720, hasFile: false })],
+    ['sonarr', parseSeries({ id: 8, title: 'Prophecy', year: 2024, tvdbId: 422712, tmdbId: 90228, statistics: { episodeFileCount: 6 } })],
+    ['sonarr', parseSeries({ id: 9, title: 'Arrakis Tales', year: 2019, tvdbId: 999001, statistics: { episodeFileCount: 1 } })],
+  ]) libraryCopy.run(service, record.id, record.title, record.year, JSON.stringify(record), 'x', 1);
+  rebuildSearchIndexIfNeeded(database);
+  const { fake, ...services } = connectArr(database);
+  const lookups = () => ['sonarr', 'radarr'].flatMap((service) => fake[service].requests.filter(({ path }) => path.endsWith('/lookup')));
+  setSetting(database, 'credentials', 'tmdb.apiKey', 'tmdb-key');
+  const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+  // The copy holds the owned Dune and the not-owned Dune: Part Two.
+  const catalogue = {
+    'movie:2021': [{ id: 438631, title: 'Dune', release_date: '2021-09-15', vote_count: 12000 }],
+    'movie:2024': [{ id: 693134, title: 'Dune: Part Two', release_date: '2024-02-27', vote_count: 6000, vote_average: 8.1, poster_path: '/two.jpg' }],
+    'tv:2019': [{ id: 5555, name: 'Arrakis Tales', first_air_date: '2019-04-01', vote_count: 50 }],
+  };
+  let requests = 0;
+  const searched = [];
+  const tmdb = createTmdb(database, { now: () => START, fetch: async (url) => {
+    const asked = new URL(String(url));
+    requests += 1;
+    if (asked.pathname === '/3/search/multi') {
+      searched.push(asked.searchParams.get('query'));
+      if (asked.searchParams.get('query') === 'arrakis tales') {
+        return json({ total_pages: 1, results: [{ media_type: 'tv', id: 5555, name: 'Arrakis Tales', first_air_date: '2019-04-01', vote_count: 50 }] });
+      }
+      if (asked.searchParams.get('query') === 'prophecy') {
+        return json({ total_pages: 1, results: [{ media_type: 'tv', id: 7777, name: 'Prophecy', first_air_date: '2024-03-01', vote_count: 5 }] });
+      }
+      return json({ total_pages: 1, results: [
+        { media_type: 'movie', id: 693134, title: 'Dune: Part Two', release_date: '2024-02-27', vote_count: 6000 },
+        { media_type: 'person', id: 5, name: 'Dune Person' },
+        { media_type: 'tv', id: 90228, name: 'Dune: Prophecy', first_air_date: '2024-11-17', vote_count: 300 },
+        { media_type: 'tv', id: 11000, name: "Frank Herbert's Dune", first_air_date: '2000-12-03', vote_count: 0, vote_average: 0, popularity: 12 },
+        { media_type: 'movie', id: 841, title: 'Dune', release_date: '1984-12-14', vote_count: 3000, vote_average: 6.3, overview: 'Arrakis.', poster_path: '/1984.jpg' },
+      ] });
+    }
+    if (asked.pathname.startsWith('/3/discover/')) {
+      const type = asked.pathname.split('/').at(-1);
+      const year = asked.searchParams.get(type === 'movie' ? 'primary_release_year' : 'first_air_date_year');
+      return json({ total_pages: 1, results: catalogue[`${type}:${year}`] ?? [] });
+    }
+    return json({ total_pages: 1, results: [] });
+  } });
+  const popular = createPopularTitles({ database, tmdb, now: () => START, pause: async () => {} });
+  await popular.refresh();
+  const search = createSearch(database, services, createTitleStore(database, { now: () => START }), { tmdb, popular });
+  const waits = [];
+  const routes = createSearchRoutes(search, (ms) => new Promise((resolve) => waits.push({ ms, resolve })));
+  const keys = (response) => response.results.map((result) => result.key);
+  const open = async (path, init) => {
+    const response = await routes.request(path, init);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = '';
+    const readLine = async () => {
+      while (!text.includes('\n')) {
+        const chunk = await reader.read();
+        if (chunk.done) return undefined;
+        text += chunk.value;
+      }
+      const line = text.slice(0, text.indexOf('\n'));
+      text = text.slice(text.indexOf('\n') + 1);
+      return JSON.parse(line);
+    };
+    const readRest = async () => {
+      const lines = [];
+      for (let line = await readLine(); line !== undefined; line = await readLine()) lines.push(line);
+      return lines;
+    };
+    return { readLine, readRest };
+  };
+  const held = async () => {
+    for (let turn = 0; turn < 100 && waits.length === 0; turn += 1) await drain();
+    assert.deepEqual(waits.map(({ ms }) => ms), [REMOTE_SEARCH_DELAY_MS]);
+    return waits.pop();
+  };
+  const pending = { kind: 'pending' };
+  const skipped = { kind: 'skipped' };
+
+  const sent = requests;
+  const reply = await open('/?q=dune');
+  const first = await reply.readLine();
+  assert.deepEqual(keys(first), ['tmdb:438631', 'tmdb:374720', 'tmdb:693134']);
+  assert.deepEqual(first.services, { sonarr: pending, radarr: pending, tmdb: pending });
+  assert.deepEqual(first.results[2], {
+    type: 'movie', service: 'radarr', key: 'tmdb:693134', title: 'Dune: Part Two', year: 2024, network: null, status: null, rating: 8.1,
+    overview: null, posterUrl: 'https://image.tmdb.org/t/p/w185/two.jpg', inLibrary: false, libraryId: null, files: null, tvdbId: null,
+    tmdbId: 693134, imdbId: null, source: 'popular',
+  });
+  const pause = await held();
+  assert.equal(requests, sent);
+  assert.equal(lookups().length, 0);
+  pause.resolve();
+  const rest = await reply.readRest();
+  assert.equal(rest.length, 1);
+  const [last] = rest;
+  assert.deepEqual(searched, ['dune']);
+  assert.deepEqual(last.services, { sonarr: skipped, radarr: skipped, tmdb: { kind: 'ok', count: 4 } });
+  assert.deepEqual(keys(last), [...keys(first), 'tvdb:422712', 'tmdb:841', 'tmdb-tv:11000']);
+  assert.deepEqual(last.results.slice(0, 3), first.results);
+  const [prophecy, oldDune, series] = last.results.slice(3);
+  assert.deepEqual([prophecy.inLibrary, prophecy.libraryId, prophecy.files, prophecy.title], [true, 8, 6, 'Prophecy']);
+  assert.deepEqual(oldDune, {
+    type: 'movie', service: 'radarr', key: 'tmdb:841', title: 'Dune', year: 1984, network: null, status: null, rating: 6.3,
+    overview: 'Arrakis.', posterUrl: 'https://image.tmdb.org/t/p/w185/1984.jpg', inLibrary: false, libraryId: null, files: null, tvdbId: null,
+    tmdbId: 841, imdbId: null,
+  });
+  assert.deepEqual([series.type, series.service, series.rating, series.tmdbId, series.tvdbId], ['tv', 'sonarr', null, 11000, null]);
+  assert.equal(lookups().length, 0);
+
+  const short = await open('/?q=du');
+  const shortLines = await short.readRest();
+  assert.equal(shortLines.length, 1);
+  assert.deepEqual(shortLines[0].services, { sonarr: skipped, radarr: skipped, tmdb: skipped });
+  assert.equal(waits.length, 0);
+
+  const controller = new AbortController();
+  const cancelled = await open('/?q=dunkirk', { signal: controller.signal });
+  assert.deepEqual(keys(await cancelled.readLine()), ['tmdb:374720']);
+  const cancelledPause = await held();
+  controller.abort();
+  cancelledPause.resolve();
+  assert.deepEqual(await cancelled.readRest(), []);
+  assert.deepEqual(searched, ['dune']);
+
+  const byId = await open('/?q=tvdb:422712');
+  const idFirst = await byId.readLine();
+  assert.deepEqual(idFirst.services, { sonarr: pending, radarr: pending });
+  (await held()).resolve();
+  await byId.readRest();
+  assert.deepEqual(lookups().map(({ params }) => params.get('term')), ['tvdb:422712']);
+  assert.deepEqual(searched, ['dune']);
+
+  // Matching a not-owned show to an owned one by TMDB id alone, without the cleaned title and year, turns this red.
+  const twice = await open('/?q=arrakis%20tales');
+  assert.deepEqual(keys(await twice.readLine()), ['tvdb:999001']);
+  (await held()).resolve();
+  const [twiceLast] = await twice.readRest();
+  assert.deepEqual(searched, ['dune', 'arrakis tales']);
+  assert.deepEqual(keys(twiceLast), ['tvdb:999001']);
+
+  // Making TMDB the source for a name that cleans to nothing, which skips Sonarr and Radarr, turns this red.
+  const marks = await open('/?q=%3F%3F%3F');
+  assert.deepEqual((await marks.readLine()).services, { sonarr: pending, radarr: pending });
+  (await held()).resolve();
+  await marks.readRest();
+  assert.deepEqual(lookups().map(({ params }) => params.get('term')), ['tvdb:422712', '???', '???']);
+  assert.deepEqual(searched, ['dune', 'arrakis tales']);
+
+  // Matching by title and year against owned shows that have a TMDB id, which hides a different show of the same name and year, turns this red.
+  const namesake = await open('/?q=prophecy');
+  assert.deepEqual(keys(await namesake.readLine()), ['tvdb:422712']);
+  (await held()).resolve();
+  const [namesakeLast] = await namesake.readRest();
+  assert.deepEqual(keys(namesakeLast), ['tvdb:422712', 'tmdb-tv:7777']);
+});
+
 test('search logs what was typed, shown and opened, and ranks a title picked before higher', async (t) => {
   const { openDatabase } = await import(databaseModuleUrl);
   const { parseMovie, parseSeries } = await import(arrModuleUrl);
@@ -10522,6 +10895,24 @@ test('search logs what was typed, shown and opened, and ranks a title picked bef
       ], name);
       assert.deepEqual(rows('SELECT picks FROM search_prefix_picks WHERE prefix = ? AND title_key = ?', 'dunk', DUNKIRK), settled ? [{ picks }] : [], name);
     }
+  });
+
+  // Refusing a tmdb-tv: key at the click route, or settling a TMDB show's pick by that key instead of the library row holding its TMDB id, turns this red.
+  await t.test('a click on a TMDB show settles as added under the library key once the show is added', async () => {
+    const { database, search, routes, clock, rows } = await setup();
+    const visit = visitId('A');
+    search.recordShown({ visit, seq: 0, client: 'web' }, query('sever'), search.local(query('sever')), 1);
+    clock.value = CLICKED;
+    const clicked = await routes.request('/click', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ visit, seq: 0, key: 'tmdb-tv:95396', position: 0 }),
+    });
+    assert.equal(clicked.status, 204);
+    // The add: the library's row for the show now carries its TMDB id and the time it was added.
+    database.prepare('UPDATE search_titles SET tmdb_id = ?, added_at = ? WHERE key = ?').run(95396, CLICKED + HOUR, 'tvdb:371980');
+    settleSearchLog(database, CLICKED + HOUR);
+    assert.deepEqual(rows('SELECT clicked_key, outcome FROM search_visits'), [{ clicked_key: 'tmdb-tv:95396', outcome: 'added' }]);
+    assert.deepEqual(rows('SELECT DISTINCT title_key FROM search_prefix_picks'), [{ title_key: 'tvdb:371980' }]);
+    assert.deepEqual(rows('SELECT picks FROM search_prefix_picks WHERE prefix = ?', 'sever'), [{ picks: 1 }]);
   });
 
   // Crediting a leading part that ends in a space, or crediting another text typed in the visit, turns this red.

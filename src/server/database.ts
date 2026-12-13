@@ -518,6 +518,32 @@ export const applicationMigrations = [
     last_at INTEGER NOT NULL,
     PRIMARY KEY (prefix, title_key)
   ) STRICT;`,
+  // The popular-titles copy of TMDB's most-voted films and shows, for search. A title's id is its place in popularity order and a
+  // name's id is the title id times 64 plus the name's number. No triggers: one function inserts the rows, and the copy is only
+  // ever wiped whole.
+  `CREATE TABLE popular_titles (
+    id INTEGER PRIMARY KEY,
+    type TEXT NOT NULL CHECK (type IN ('movie', 'tv')),
+    tmdb_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    original_title TEXT,
+    year INTEGER,
+    released_at INTEGER,
+    popularity REAL,
+    votes INTEGER,
+    rating REAL,
+    poster_path TEXT
+  ) STRICT;
+  CREATE UNIQUE INDEX popular_titles_tmdb ON popular_titles (type, tmdb_id);
+  CREATE TABLE popular_names (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    weight REAL NOT NULL
+  ) STRICT;
+  CREATE INDEX popular_names_name ON popular_names (name);
+  CREATE VIRTUAL TABLE popular_words USING fts5(name, content='popular_names', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2', prefix='1 2 3 4');
+  CREATE VIRTUAL TABLE popular_trigrams USING fts5(name, content='popular_names', content_rowid='id', tokenize='trigram');`,
 ] as const;
 
 class DatabaseError extends Error {}

@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { HeaderResults } from '@/components/ui/header-results';
 import { Kbd } from '@/components/ui/kbd';
 import { LabelGroup } from '@/components/ui/label-group';
+import { Logo } from '@/components/ui/logo';
 import { RowSearchResult } from '@/components/ui/row-search-result';
 import { SkeletonSearchResult } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
@@ -30,10 +31,11 @@ export type SearchResult = {
   tvdbId: number | null;
   tmdbId: number | null;
   imdbId: string | null;
+  source?: 'popular';
 };
 
 type ServiceOutcome = { kind: 'ok'; count: number } | { kind: 'pending' | 'skipped' | 'not_configured' | 'unreachable' | 'rejected' };
-type SearchResponse = { results: SearchResult[]; services: { sonarr: ServiceOutcome; radarr: ServiceOutcome } };
+type SearchResponse = { results: SearchResult[]; services: { sonarr: ServiceOutcome; radarr: ServiceOutcome; tmdb?: ServiceOutcome } };
 
 type SearchState =
   | { kind: 'idle' }
@@ -61,7 +63,13 @@ const serviceProblem = (name: 'Sonarr' | 'Radarr', outcome: ServiceOutcome) => {
   return undefined;
 };
 
-// The server's first line is the library's results with both services pending; only its last line has none pending.
+const tmdbProblem = (outcome: ServiceOutcome) => {
+  if (outcome.kind === 'rejected') return "TMDB refused the API key, so less-known titles are missing.";
+  if (outcome.kind === 'unreachable') return "TMDB didn't answer, so less-known titles are missing.";
+  return undefined;
+};
+
+// Every line but the server's last has a service pending; a search with nothing to look up is one line with every service skipped.
 const pendingServices = ({ services }: SearchResponse) => [
   ...(services.sonarr.kind === 'pending' ? ['Sonarr'] : []),
   ...(services.radarr.kind === 'pending' ? ['Radarr'] : []),
@@ -115,7 +123,7 @@ export function useSearch(onUnauthenticated: () => void) {
         return;
       }
       if (!response.ok || response.body === null) throw new Error();
-      // The first line is the library's results with both services pending; only the last line has none pending.
+      // The first line holds the library's rows (and, with a TMDB key, the popular titles'); only the last line has no service pending.
       let last: SearchResponse | undefined;
       let buffered = '';
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -307,8 +315,9 @@ export function SearchResults({ state, onOpen, onRetry }: {
   }), [results]);
   const visible = useMemo(() => (filter === 'all' ? results : results.filter((result) => result.type === filter)), [results, filter]);
   const libraryRows = useMemo(() => visible.filter((result) => result.inLibrary), [visible]);
-  const otherRows = useMemo(() => visible.filter((result) => !result.inLibrary), [visible]);
-  const open = (result: SearchResult) => onOpen(result, [...libraryRows, ...otherRows].indexOf(result));
+  const popularRows = useMemo(() => visible.filter((result) => !result.inLibrary && result.source === 'popular'), [visible]);
+  const otherRows = useMemo(() => visible.filter((result) => !result.inLibrary && result.source !== 'popular'), [visible]);
+  const open = (result: SearchResult) => onOpen(result, [...libraryRows, ...popularRows, ...otherRows].indexOf(result));
   const waiting = state.kind === 'done' ? pendingServices(state.response) : [];
   const loading = state.kind === 'searching' || waiting.length > 0;
   useRowMotion(listRef, visible);
@@ -336,11 +345,14 @@ export function SearchResults({ state, onOpen, onRetry }: {
     );
   }
 
+  const tmdb = response?.services.tmdb;
   const problems = response === undefined ? [] : [
-    serviceProblem('Sonarr', response.services.sonarr),
-    serviceProblem('Radarr', response.services.radarr),
+    ...(tmdb === undefined ? [
+      serviceProblem('Sonarr', response.services.sonarr),
+      serviceProblem('Radarr', response.services.radarr),
+    ] : [tmdbProblem(tmdb)]),
   ].filter((problem): problem is string => problem !== undefined);
-  const bothFailed = response !== undefined && problems.length === 2;
+  const bothFailed = response !== undefined && problems.length === (tmdb === undefined ? 2 : 1);
   const retry = <Button variant="outline" onClick={onRetry}>Try again</Button>;
 
   return (
@@ -348,7 +360,7 @@ export function SearchResults({ state, onOpen, onRetry }: {
       <div className="flex w-220 max-w-full flex-col">
         <HeaderResults
           count={state.kind === 'searching'
-            ? <span className="flex items-center gap-2"><Spinner className="size-4.5" />Searching Sonarr and Radarr…</span>
+            ? <span className="flex items-center gap-2"><Spinner className="size-4.5" />Searching…</span>
             : response === undefined ? 'Results for' : `${results.length} ${results.length === 1 ? 'result' : 'results'} for`}
           query={`“${state.query}”`}
           filter={(
@@ -362,7 +374,7 @@ export function SearchResults({ state, onOpen, onRetry }: {
         <p className="sr-only" aria-live="polite">
           {state.kind === 'searching'
             ? 'Searching…'
-            : waiting.length > 0 ? `${results.length} results so far, still searching ${waiting.join(' and ')}` : state.kind === 'done' ? `${results.length} results` : ''}
+            : waiting.length > 0 ? `${results.length} results so far, still searching ${tmdb === undefined ? waiting.join(' and ') : 'TMDB'}` : state.kind === 'done' ? `${results.length} results` : ''}
         </p>
         {(state.kind === 'failed' || problems.length > 0) && (
           <div className="flex flex-col gap-2 pt-1 pb-3">
@@ -373,7 +385,7 @@ export function SearchResults({ state, onOpen, onRetry }: {
         {loading && visible.length === 0 && Array.from({ length: 4 }, (_, index) => <SkeletonSearchResult key={index} />)}
         {state.kind === 'done' && waiting.length === 0 && results.length === 0 && !bothFailed && (
           <div className="flex justify-center pt-16">
-            <EmptyState icon={<SearchX aria-hidden="true" />} title={`Nothing matches “${state.query}” in Sonarr or Radarr.`} className="w-130" />
+            <EmptyState icon={<SearchX aria-hidden="true" />} title={tmdb === undefined ? `Nothing matches “${state.query}” in Sonarr or Radarr.` : `Nothing matches “${state.query}”.`} className="w-130" />
           </div>
         )}
         {visible.length > 0 && (
@@ -383,7 +395,8 @@ export function SearchResults({ state, onOpen, onRetry }: {
               className={cn('relative transition-opacity duration-(--duration-base) ease-out', state.kind === 'searching' && 'opacity-60')}
             >
               <ResultGroup label="In your library" results={libraryRows} onOpen={open} onKeyDown={rowKeys} />
-              <ResultGroup label="From Sonarr and Radarr" results={otherRows} onOpen={open} onKeyDown={rowKeys} />
+              <ResultGroup label="Popular titles" results={popularRows} onOpen={open} onKeyDown={rowKeys} />
+              <ResultGroup label={tmdb === undefined ? 'From Sonarr and Radarr' : 'More from TMDB'} results={otherRows} onOpen={open} onKeyDown={rowKeys} />
             </div>
             <div className="flex items-center gap-5 px-4 pt-4 text-label font-normal text-subtle-foreground">
               <span className="flex items-center gap-1">
@@ -396,6 +409,12 @@ export function SearchResults({ state, onOpen, onRetry }: {
                 Open
               </span>
             </div>
+            {tmdb !== undefined && popularRows.length + otherRows.length > 0 && (
+              <p className="flex items-center gap-2 px-4 pt-3 font-ui text-xs text-muted-foreground">
+                <Logo name="tmdb" alt="" />
+                This product uses the TMDB API but is not endorsed or certified by TMDB.
+              </p>
+            )}
           </>
         )}
       </div>

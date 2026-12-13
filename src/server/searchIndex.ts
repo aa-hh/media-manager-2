@@ -30,12 +30,12 @@ const ROMAN: Record<string, string> = { ii: '2', iii: '3', iv: '4', v: '5', vi: 
 export const cleanSearchText = (text: string): string => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
   .replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-const withoutArticle = (name: string): string => {
+export const withoutArticle = (name: string): string => {
   const words = name.split(' ');
   return words.length > 1 && ARTICLES.has(words[0]) ? words.slice(1).join(' ') : name;
 };
 
-const digitForm = (name: string): string => name.split(' ').map((word) => (Object.hasOwn(ROMAN, word) ? ROMAN[word] : word)).join(' ');
+export const digitForm = (name: string): string => name.split(' ').map((word) => (Object.hasOwn(ROMAN, word) ? ROMAN[word] : word)).join(' ');
 
 // Stored records come from earlier parser versions too, so every field is checked rather than trusted.
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
@@ -52,17 +52,8 @@ const votesOf = (value: unknown): number | null => (
   typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : null
 );
 
-export const searchInputs = (service: Service, record: Series | Movie): SearchInputs => {
-  const fields = record as unknown as Record<string, unknown>;
-  const sources: SearchName[] = [];
-  const main = text(fields.title);
-  if (main !== null) sources.push({ name: main, weight: 1 });
-  const original = service === 'radarr' ? text(fields.originalTitle) : null;
-  if (original !== null) sources.push({ name: original, weight: 0.9 });
-  if (Array.isArray(fields.alternateTitles)) {
-    for (const alternate of fields.alternateTitles) if (typeof alternate === 'string') sources.push({ name: alternate, weight: 0.7 });
-  }
-
+// Every cleaned form a name is found by, each at the highest weight of the names it comes from.
+export const nameForms = (sources: SearchName[]): SearchName[] => {
   const weights = new Map<string, number>();
   for (const source of sources) {
     const cleaned = cleanSearchText(source.name);
@@ -72,6 +63,19 @@ export const searchInputs = (service: Service, record: Series | Movie): SearchIn
     for (const form of forms) {
       if (form !== '' && (weights.get(form) ?? -1) < source.weight) weights.set(form, source.weight);
     }
+  }
+  return [...weights].map(([name, weight]) => ({ name, weight }));
+};
+
+export const searchInputs = (service: Service, record: Series | Movie): SearchInputs => {
+  const fields = record as unknown as Record<string, unknown>;
+  const sources: SearchName[] = [];
+  const main = text(fields.title);
+  if (main !== null) sources.push({ name: main, weight: 1 });
+  const original = service === 'radarr' ? text(fields.originalTitle) : null;
+  if (original !== null) sources.push({ name: original, weight: 0.9 });
+  if (Array.isArray(fields.alternateTitles)) {
+    for (const alternate of fields.alternateTitles) if (typeof alternate === 'string') sources.push({ name: alternate, weight: 0.7 });
   }
 
   let votes: number | null;
@@ -93,7 +97,7 @@ export const searchInputs = (service: Service, record: Series | Movie): SearchIn
 
   return {
     sortTitle: withoutArticle(cleanSearchText(main ?? '')),
-    names: [...weights].map(([name, weight]) => ({ name, weight })),
+    names: nameForms(sources),
     votes,
     releasedAt,
     nextReleaseAt,
