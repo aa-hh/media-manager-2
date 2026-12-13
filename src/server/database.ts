@@ -482,6 +482,42 @@ export const applicationMigrations = [
   END;`,
   // The saved copy of each watchlist, one row per title in the order its source lists them.
   `CREATE TABLE watchlist_items (source TEXT NOT NULL CHECK (source IN ('trakt', 'letterboxd')), position INTEGER NOT NULL, type TEXT NOT NULL CHECK (type IN ('movie', 'tv')), tmdb_id INTEGER, imdb_id TEXT, tvdb_id INTEGER, title TEXT, year INTEGER, listed_at INTEGER, PRIMARY KEY (source, position)) STRICT;`,
+  // These tables log searches as the owner types them, what was shown and which result was opened; search_log belongs to automatic searches.
+  `CREATE TABLE search_visits (
+    id TEXT PRIMARY KEY,
+    client TEXT NOT NULL CHECK (client IN ('web', 'tv')),
+    started_at INTEGER NOT NULL,
+    clicked_seq INTEGER,
+    clicked_key TEXT,
+    clicked_position INTEGER,
+    clicked_at INTEGER,
+    outcome TEXT CHECK (outcome IN ('watched', 'added')),
+    outcome_at INTEGER,
+    settled_at INTEGER
+  ) STRICT;
+  CREATE INDEX search_visits_unsettled ON search_visits (settled_at, started_at);
+  CREATE TABLE search_texts (
+    visit_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    sent_at INTEGER NOT NULL,
+    local_ms REAL,
+    shown TEXT NOT NULL,
+    PRIMARY KEY (visit_id, seq)
+  ) STRICT;
+  CREATE INDEX search_texts_sent ON search_texts (sent_at);
+  CREATE TABLE search_prefixes (
+    prefix TEXT PRIMARY KEY,
+    picks REAL NOT NULL,
+    last_at INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE search_prefix_picks (
+    prefix TEXT NOT NULL,
+    title_key TEXT NOT NULL,
+    picks REAL NOT NULL,
+    last_at INTEGER NOT NULL,
+    PRIMARY KEY (prefix, title_key)
+  ) STRICT;`,
 ] as const;
 
 class DatabaseError extends Error {}

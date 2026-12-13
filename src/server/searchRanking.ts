@@ -2,8 +2,8 @@
 // passes cleaned text, the titles found and the time to measure release dates from.
 // The rules and weights are docs/research/search/ranking-spec.md.
 
-// Only text similarity, length penalty, popularity and new or upcoming are
-// computed so far; the other six add nothing until their inputs exist.
+// Only text similarity, length penalty, popularity, new or upcoming and past picks are
+// computed so far; the other five add nothing until their inputs exist.
 export const SEARCH_WEIGHTS = {
   textSimilarity: 0.35,
   lengthPenalty: 0.10,
@@ -27,9 +27,18 @@ export type SearchCandidate = {
   nextReleaseAt: number | null;
   // The 1-based place a remote service gave it; lets a title our text check cannot explain stay listed.
   position?: number;
+  // 0 to 1: how often the owner opened this title after typing this text before.
+  pastPicks?: number;
 };
 
-export type RankedCandidate<T extends SearchCandidate> = { candidate: T; share: number; level: number; score: number };
+export type RankedCandidate<T extends SearchCandidate> = {
+  candidate: T;
+  share: number;
+  level: number;
+  score: number;
+  // The values the score used, before their weights.
+  inputs: { similarity: number; penalty: number; popularity: number; newness: number; pastPicks: number };
+};
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NEWNESS_HALF_LIFE_MS = 180 * DAY_MS;
@@ -106,12 +115,20 @@ export const rankSearch = <T extends SearchCandidate>(text: string, candidates: 
     const popularity = candidate.votes === null ? 0 : Math.min(1, Math.log(1 + candidate.votes) / Math.log(1 + VOTES_FOR_FULL_POPULARITY));
     const dates = [candidate.releasedAt, candidate.nextReleaseAt].filter((at): at is number => at !== null);
     const newness = dates.length === 0 ? 0 : Math.max(...dates.map((at) => fade(now, at)));
+    const pastPicks = candidate.pastPicks ?? 0;
     const score = best.level
       + SEARCH_WEIGHTS.textSimilarity * best.similarity
       - SEARCH_WEIGHTS.lengthPenalty * best.penalty
       + SEARCH_WEIGHTS.popularity * popularity
-      + SEARCH_WEIGHTS.newOrUpcoming * newness;
-    ranked.push({ candidate, share: best.share, level: best.level, score });
+      + SEARCH_WEIGHTS.newOrUpcoming * newness
+      + SEARCH_WEIGHTS.pastPicks * pastPicks;
+    ranked.push({
+      candidate,
+      share: best.share,
+      level: best.level,
+      score,
+      inputs: { similarity: best.similarity, penalty: best.penalty, popularity, newness, pastPicks },
+    });
   }
   const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   return ranked.sort((a, b) =>

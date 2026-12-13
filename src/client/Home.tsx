@@ -66,7 +66,7 @@ const navItems = [
 export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem, onSignOut, onUnauthenticated, downloadsState, downloads, flagged, history, blocklist, health, needsYou, downloading, healthProblems, healthRisk, renderBar }: HomeProps) {
   const [query, setQuery] = useState(readSearchQuery);
   const { pathname } = useLocation();
-  const { state, run } = useSearch(onUnauthenticated);
+  const { state, run, reportOpen } = useSearch(onUnauthenticated);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Safari throws once an address is replaced about 100 times in a short window, so only the address write waits for a pause.
@@ -225,7 +225,10 @@ export function Home({ headingRef, signOutLabel, signOutDisabled, signOutProblem
         <Suspense fallback={<ScreenLoading />}>
         {view === 'play' ? null
           : view === 'search'
-          ? <SearchResults state={state} onOpen={(result) => navigate(routeFor(result), { ...result, query: query.trim() })} onRetry={() => search(query)} />
+          ? <SearchResults state={state} onOpen={(result, position) => {
+            reportOpen(result.key, position);
+            navigate(routeFor(result), { ...result, query: query.trim() });
+          }} onRetry={() => search(query)} />
           : view === 'downloads'
             ? downloads
             : view === 'flagged' ? flagged

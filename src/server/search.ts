@@ -1,9 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { stream } from 'hono/streaming';
 import { type ArrServices, type Image, type Movie, parseMovie, parseSeries, type Result, type Series } from './services/arr.js';
 import { cleanSearchText, findCandidates, type SearchInputs, searchInputs } from './searchIndex.js';
-import { rankSearch } from './searchRanking.js';
+import { pastPickValues, recordSearchClick, recordSearchText, type SearchLogKey, type ShownRow } from './searchLog.js';
+import { type RankedCandidate, rankSearch, type SearchCandidate as RankingCandidate } from './searchRanking.js';
 import type { Title, TitleStore } from './titleStore.js';
 import { readTitle } from './titles.js';
 
@@ -48,6 +49,8 @@ export type SearchResponse = {
 const MAX_QUERY_LENGTH = 200;
 const MAX_RESULTS_PER_SERVICE = 20;
 const MAX_LOCAL_RESULTS = 20;
+// The search log keeps what the first rows of each answer were and why they ranked there.
+const MAX_SHOWN = 10;
 export const REMOTE_SEARCH_DELAY_MS = 250;
 
 const positiveInteger = (value: unknown) => (
@@ -228,10 +231,16 @@ const merge = (shows: SearchResult[], movies: SearchResult[]) => {
 
 const pending = { outcome: { kind: 'pending' } as const, rows: [] };
 
+const shownRow = (key: string, { candidate, share, level, score, inputs }: RankedCandidate<RankingCandidate>): ShownRow => (
+  { key, owned: candidate.owned, share, level, score, ...inputs }
+);
+
 // A search term keeps only the ids it returned; each title's record lives in the title store, where the title page
 // and add reuse it. A term is answered from storage only while it and every one of its records are fresh.
 export const createSearch = (database: DatabaseSync, services: ArrServices, store: TitleStore) => {
   const { now } = store;
+  // Per answer from local or search, its first rows as the search log records them; never part of the answer itself.
+  const shown = new WeakMap<SearchResponse, ShownRow[]>();
 
   // Sonarr's lookup sends every series count as zero, and a stored lookup can be ten minutes old, so a library title's
   // file count comes from this app's own copy of the library, read at answer time. A Radarr movie has one file at most.
@@ -278,20 +287,32 @@ export const createSearch = (database: DatabaseSync, services: ArrServices, stor
     libraryResult(row.service as Service, Number(row.library_id)) ?? []
   ));
 
-  // The library's own answer, from the search index alone: no request leaves the app.
-  const local = (query: SearchQuery): SearchResponse => {
+  // The library's own answer, from the search index alone: no request leaves the app. Also returns the past-pick values
+  // it ranked with, so the services' library rows rank with the same ones.
+  const rankLocal = (query: SearchQuery): { response: SearchResponse; picks: Map<string, number> } => {
     let results: SearchResult[];
+    let picks = new Map<string, number>();
+    let rows: ShownRow[] | undefined;
     if (query.kind === 'name') {
       const cleaned = cleanSearchText(query.term);
-      results = rankSearch(cleaned, findCandidates(database, cleaned), now()).slice(0, MAX_LOCAL_RESULTS)
-        .flatMap(({ candidate }) => libraryResult(candidate.service, candidate.libraryId) ?? []);
+      picks = pastPickValues(database, cleaned, now());
+      const candidates = findCandidates(database, cleaned).map((candidate) => ({ ...candidate, pastPicks: picks.get(candidate.key) }));
+      const found = rankSearch(cleaned, candidates, now()).slice(0, MAX_LOCAL_RESULTS).flatMap((ranked) => {
+        const result = libraryResult(ranked.candidate.service, ranked.candidate.libraryId);
+        return result === undefined ? [] : [{ result, ranked }];
+      });
+      results = found.map(({ result }) => result);
+      rows = found.slice(0, MAX_SHOWN).map(({ result, ranked }) => shownRow(result.key, ranked));
     } else if (query.kind === 'imdb') {
       results = indexedResults(database.prepare('SELECT service, library_id FROM search_titles WHERE imdb_id = ? ORDER BY key').all(query.id));
     } else {
       results = indexedResults(database.prepare('SELECT service, library_id FROM search_titles WHERE key = ?').all(`${query.kind}:${query.id}`));
     }
-    return { results, services: { sonarr: pending.outcome, radarr: pending.outcome } };
+    const response = { results, services: { sonarr: pending.outcome, radarr: pending.outcome } };
+    if (rows !== undefined) shown.set(response, rows);
+    return { response, picks };
   };
+  const local = (query: SearchQuery): SearchResponse => rankLocal(query).response;
 
   // A service's row for a title the library holds is shown as the library's own row.
   const owned = (result: SearchResult): SearchResult | undefined => {
@@ -310,16 +331,26 @@ export const createSearch = (database: DatabaseSync, services: ArrServices, stor
     // Sonarr often answers a second after Radarr, so the first service to answer with results is passed to onPartial,
     // with the other marked pending, before both are returned. The library's rows lead, in the order local gives them.
     async search(query: SearchQuery, onPartial?: (response: SearchResponse) => void): Promise<SearchResponse> {
-      const library = local(query).results;
+      const first = rankLocal(query);
+      const library = first.response.results;
+      const libraryRows = new Map((shown.get(first.response) ?? []).map((row) => [row.key, row]));
       const answers: Partial<Record<Service, Awaited<ReturnType<typeof cachedLookup>>>> = {};
       // A name of punctuation alone cleans to nothing, which ranks nothing; the services' rows then keep their merged order.
       const cleaned = query.kind === 'name' ? cleanSearchText(query.term) : '';
       const respond = (): SearchResponse => {
         const { sonarr = pending, radarr = pending } = answers;
-        const ordered = cleaned !== ''
-          ? rankSearch(cleaned, [sonarr.rows, radarr.rows].flatMap((rows) => rows.map(({ result, inputs }, index) => (
-            { ...inputs, key: result.key, owned: result.inLibrary, position: index + 1, result }
-          ))), now()).map(({ candidate }) => candidate.result)
+        const ranked = cleaned !== ''
+          ? rankSearch(cleaned, [sonarr.rows, radarr.rows].flatMap((rows) => rows.map(({ result, inputs }, index) => ({
+            ...inputs,
+            key: result.key,
+            owned: result.inLibrary,
+            position: index + 1,
+            result,
+            ...(result.inLibrary ? { pastPicks: first.picks.get(result.key) } : {}),
+          }))), now())
+          : undefined;
+        const ordered = ranked !== undefined
+          ? ranked.map(({ candidate }) => candidate.result)
           : merge(sonarr.rows.map(({ result }) => result), radarr.rows.map(({ result }) => result));
         const listed = new Set(library.map(({ key }) => key));
         const results = [...library];
@@ -328,7 +359,12 @@ export const createSearch = (database: DatabaseSync, services: ArrServices, stor
           listed.add(result.key);
           results.push(result);
         }
-        return { results, services: { sonarr: sonarr.outcome, radarr: radarr.outcome } };
+        const response = { results, services: { sonarr: sonarr.outcome, radarr: radarr.outcome } };
+        if (ranked !== undefined) {
+          const remoteRows = new Map(ranked.map((entry) => [entry.candidate.result.key, shownRow(entry.candidate.result.key, entry)]));
+          shown.set(response, results.slice(0, MAX_SHOWN).flatMap(({ key }) => libraryRows.get(key) ?? remoteRows.get(key) ?? []));
+        }
+        return response;
       };
       await Promise.all((['sonarr', 'radarr'] as const).map(async (service) => {
         const found = await cachedLookup(service, lookupTerm(query, service));
@@ -338,10 +374,56 @@ export const createSearch = (database: DatabaseSync, services: ArrServices, stor
       }));
       return respond();
     },
+    // Logs a typed name and the rows shown for it; a later answer for the same text replaces what was shown.
+    recordShown(log: SearchLogKey, query: SearchQuery, response: SearchResponse, localMs: number | null) {
+      if (query.kind !== 'name' || cleanSearchText(query.term) === '') return;
+      recordSearchText(database, log, query.term, shown.get(response) ?? [], localMs, now());
+    },
+    recordClick(click: { visit: string; seq: number; key: string; position: number }): boolean {
+      return recordSearchClick(database, click, now());
+    },
   };
 };
 
 export type Search = ReturnType<typeof createSearch>;
+
+// A visit id is 16 random bytes in base64url, as the browser makes it.
+const VISIT = /^[A-Za-z0-9_-]{22}$/;
+const TITLE_KEY = /^(tmdb|tvdb):\d{1,10}$/;
+const within = (value: unknown, max: number): value is number => (
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max
+);
+
+// The search log's visit, seq and client: undefined when none is given, 'invalid' unless all three are, once each, and valid.
+const readLogKey = (context: Context): SearchLogKey | 'invalid' | undefined => {
+  const [visits, seqs, clients] = ['visit', 'seq', 'client'].map((name) => context.req.queries(name) ?? []);
+  if (visits.length === 0 && seqs.length === 0 && clients.length === 0) return undefined;
+  if (visits.length !== 1 || seqs.length !== 1 || clients.length !== 1) return 'invalid';
+  const [visit] = visits;
+  const [seq] = seqs;
+  const [client] = clients;
+  if (!VISIT.test(visit) || !/^\d+$/.test(seq) || Number(seq) > 9999 || (client !== 'web' && client !== 'tv')) return 'invalid';
+  return { visit, seq: Number(seq), client };
+};
+
+// A JSON object with exactly the four keys a click sends, each valid, else undefined.
+const readClick = async (context: Context) => {
+  let value: unknown;
+  try {
+    value = await context.req.json();
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== 4 || !['visit', 'seq', 'key', 'position'].every((key) => keys.includes(key))) return undefined;
+  const { visit, seq, key, position } = record;
+  if (typeof visit !== 'string' || !VISIT.test(visit) || !within(seq, 9999) || typeof key !== 'string' || !TITLE_KEY.test(key) || !within(position, 199)) {
+    return undefined;
+  }
+  return { visit, seq, key, position };
+};
 
 export const createSearchRoutes = (
   search: Search,
@@ -351,17 +433,39 @@ export const createSearchRoutes = (
   routes.get('/', async (context) => {
     const values = context.req.queries('q') ?? [];
     const query = values.length === 1 ? parseSearchQuery(values[0]) : undefined;
-    if (query === undefined) return context.json({ error: 'invalid_query' }, 400);
+    const log = readLogKey(context);
+    if (query === undefined || log === 'invalid') return context.json({ error: 'invalid_query' }, 400);
+    // A failed log write is only logged; the owner's answer never waits on it or stops for it.
+    const record = (response: SearchResponse, localMs: number | null) => {
+      if (log === undefined) return;
+      try {
+        search.recordShown(log, query, response, localMs);
+      } catch (error) {
+        console.error('Search log write failed.', error);
+      }
+    };
     // One line of JSON per answer: the first is the library's, and the later lines add Sonarr's and Radarr's.
     context.header('Content-Type', 'application/x-ndjson');
     context.header('X-Accel-Buffering', 'no');
     return stream(context, async (output) => {
-      await output.writeln(JSON.stringify(search.local(query)));
+      const started = performance.now();
+      const first = search.local(query);
+      const localMs = performance.now() - started;
+      await output.writeln(JSON.stringify(first));
+      record(first, localMs);
       await wait(REMOTE_SEARCH_DELAY_MS);
       if (context.req.raw.signal.aborted) return;
       const response = await search.search(query, (partial) => void output.writeln(JSON.stringify(partial)));
       await output.writeln(JSON.stringify(response));
+      // writeln swallows a failed write, so only the signal tells whether the browser got this line.
+      if (!context.req.raw.signal.aborted) record(response, null);
     });
+  });
+  // The result the owner opened from the answer to one typed text.
+  routes.post('/click', async (context) => {
+    const click = await readClick(context);
+    if (click === undefined) return context.json({ error: 'invalid_request' }, 400);
+    return search.recordClick(click) ? context.body(null, 204) : context.json({ error: 'not_found' }, 404);
   });
   routes.all('/', (context) => context.json({ error: 'method_not_allowed' }, 405));
   return routes;

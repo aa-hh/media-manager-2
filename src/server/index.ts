@@ -31,6 +31,7 @@ import { createReleases } from './releases.js';
 import { createReplaces } from './replace.js';
 import { createSearch } from './search.js';
 import { rebuildSearchIndexIfNeeded } from './searchIndex.js';
+import { settleSearchLog } from './searchLog.js';
 import { createDiscover } from './discover/index.js';
 import { createTitleStore } from './titleStore.js';
 import { createTmdbTitles } from './tmdbTitles.js';
@@ -190,6 +191,7 @@ if (database !== undefined) {
   const secondVersionDelete = createSecondVersionDelete({ database, removeTorrent: torrentFiles.removeTorrent, scan: versionImport.scan });
   const titleStore = createTitleStore(database);
   const search = createSearch(database, arr, titleStore);
+  runner.register('search-log', 5 * 60_000, () => settleSearchLog(openedDatabase, Date.now()));
   const blocklist = createBlocklist({ database, arr, isManualDownload: protection.isProtected });
   const titleDelete = createTitleDelete({
     database,
