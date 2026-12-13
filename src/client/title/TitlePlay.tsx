@@ -7,13 +7,14 @@ import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu
 import { HeaderPlayLine } from '@/components/ui/header-title';
 import { MenuResume } from '@/components/ui/menu-resume';
 import { StillEpisode } from '@/components/ui/still-episode';
-import type { LibraryTitle, MovieWatch, SeriesWatch } from '../library/api';
+import type { LibraryTitle, MovieWatch, Playable, SeriesWatch } from '../library/api';
 import { playInDesktop } from '../library/play';
 import { clockText, type PlayMode, type StartFrom } from '../library/watch';
-import { titleWatch, type HeaderPlay } from './playLine';
+import { pickedVersion } from '../watch/model';
+import { titleWatch, versionChoices, type HeaderPlay } from './playLine';
 import type { Subject } from './TitleHeader';
 
-export type OnPlay = (from: StartFrom, signal: AbortSignal) => Promise<unknown>;
+export type OnPlay = (from: StartFrom, signal: AbortSignal, mediaIndex?: number) => Promise<unknown>;
 
 /** The page's title in the library's shape, which playInDesktop takes. */
 const asLibraryTitle = (subject: Subject, watch: SeriesWatch | MovieWatch): LibraryTitle => {
@@ -39,14 +40,14 @@ const asLibraryTitle = (subject: Subject, watch: SeriesWatch | MovieWatch): Libr
 
 /**
  * Starts the movie, or the given episode, in the desktop app's player from Plex's saved position or the start.
- * Always Plex's default (highest-quality) version: see the version note in ResumeMenu.
+ * A mediaIndex plays that version; left out, Plex's default version plays.
  */
 export const startOnPage = (
   subject: Subject,
   watch: SeriesWatch | MovieWatch,
   episode: { seasonNumber: number; episodeNumber: number } | null,
   onUnauthenticated: () => void,
-): OnPlay => (from, signal) => playInDesktop(
+): OnPlay => (from, signal, mediaIndex) => playInDesktop(
   asLibraryTitle(subject, watch),
   episode === null ? undefined : {
     service: 'sonarr', id: subject.detail.id, viewOffsetMs: null, durationMs: null, lastViewedAt: null,
@@ -57,6 +58,7 @@ export const startOnPage = (
   signal,
   // The page's detail gives the player its backdrop and episode names before anything is fetched.
   {
+    mediaIndex,
     reply: subject.type === 'tv'
       ? { title: subject.detail.title, episodes: subject.detail.episodes, watch: watch as SeriesWatch, backdropUrl: subject.detail.backdropUrl }
       : { watch: watch as MovieWatch, backdropUrl: subject.detail.backdropUrl },
@@ -77,10 +79,10 @@ const useStart = (onPlay: OnPlay) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [running]);
   useEffect(() => () => running?.abort(), [running]);
-  const start = (from: StartFrom) => {
+  const start = (from: StartFrom, mediaIndex?: number) => {
     const controller = new AbortController();
     setRunning(controller);
-    onPlay(from, controller.signal)
+    onPlay(from, controller.signal, mediaIndex)
       .catch(() => undefined)
       .finally(() => setRunning((current) => (current === controller ? null : current)));
   };
@@ -88,18 +90,44 @@ const useStart = (onPlay: OnPlay) => {
 };
 
 /**
- * The resume menu's Start group.
- * Version choice (MenuResume's versions, version and onVersionChange, and "Play 720p version" in the ••• menu) waits for
- * playInDesktop's `options.mediaIndex`, which the player track is adding; until then every Play starts Plex's default version.
+ * The resume menu: Start, then Version when the item has two or more. The picked version starts at Plex's default, lasts
+ * while the menu's item stays the same, and is never saved; both Start entries play it.
  */
-function ResumeMenu({ resumeAtMs, start }: { resumeAtMs: number; start: (from: StartFrom) => void }) {
-  return <MenuResume resumeAt={clockText(resumeAtMs)} onResume={() => start('resume')} onRestart={() => start('start')} />;
+function ResumeMenu({ resumeAtMs, start, playable }: {
+  resumeAtMs: number;
+  start: (from: StartFrom, mediaIndex?: number) => void;
+  playable?: Playable;
+}) {
+  const [picked, setPicked] = useState<{ ratingKey: string; mediaIndex: number } | null>(null);
+  const mediaIndex = playable === undefined ? undefined : pickedVersion(playable, picked);
+  return (
+    <MenuResume
+      resumeAt={clockText(resumeAtMs)}
+      onResume={() => start('resume', mediaIndex)}
+      onRestart={() => start('start', mediaIndex)}
+      versions={playable?.versions.map((version) => ({ value: String(version.mediaIndex), label: version.label }))}
+      version={mediaIndex === undefined ? undefined : String(mediaIndex)}
+      onVersionChange={(value) => { if (playable !== undefined) setPicked({ ratingKey: playable.ratingKey, mediaIndex: Number(value) }); }}
+    />
+  );
 }
 
+/**
+ * The ••• menu's "Play … version" entries (versionChoices), started the way the Play buttons are: one at a time, and Esc
+ * or leaving the page cancels one still opening.
+ */
+export const useVersionPlays = (mode: PlayMode, playable: Playable | undefined, resumeAtMs: number | null, onPlay: OnPlay) => {
+  const { start } = useStart(onPlay);
+  return playable === undefined ? [] : versionChoices(mode, playable, resumeAtMs)
+    .map((choice) => ({ label: choice.label, onPlay: () => start(choice.from, choice.mediaIndex) }));
+};
+
 /** The header's Play line: Play in Plex in a plain browser; in the desktop app Play, or Resume opening the resume menu. */
-export function TitlePlayLine({ mode, play, name, plexUrl, onPlay }: {
+export function TitlePlayLine({ mode, play, name, plexUrl, onPlay, playable }: {
   mode: Exclude<PlayMode, 'none'>;
   play: HeaderPlay;
+  /** The item Play starts, for the resume menu's Version group. */
+  playable?: Playable;
   /** The title's name, so the button's name says what it plays. */
   name: string;
   plexUrl: string;
@@ -120,7 +148,7 @@ export function TitlePlayLine({ mode, play, name, plexUrl, onPlay }: {
     action = play.resumeAtMs === null ? button({ onClick: () => start('start') }) : (
       <DropdownMenu>
         <DropdownMenuTrigger render={button({})} />
-        <ResumeMenu resumeAtMs={play.resumeAtMs} start={start} />
+        <ResumeMenu key={playable?.ratingKey} resumeAtMs={play.resumeAtMs} start={start} playable={playable} />
       </DropdownMenu>
     );
   }
@@ -133,8 +161,10 @@ type StillProps = Omit<ComponentProps<typeof StillEpisode>, 'playable' | 'onClic
  * The episode still as its Play button. It plays at once, or opens the resume menu under it when Plex has a saved position;
  * in a plain browser it opens the episode on app.plex.tv. A click never reaches the row, so it does not select it.
  */
-export function PlayStill({ mode, code, resumeAtMs, plexUrl, onStart, ...still }: StillProps & {
+export function PlayStill({ mode, code, resumeAtMs, plexUrl, onStart, playable, ...still }: StillProps & {
   mode: PlayMode;
+  /** The episode, for the resume menu's Version group. */
+  playable?: Playable;
   /** "E05", for the still's name. */
   code: string;
   resumeAtMs: number | null;
@@ -167,7 +197,7 @@ export function PlayStill({ mode, code, resumeAtMs, plexUrl, onStart, ...still }
     <span className="contents" onClick={stop}>
       <DropdownMenu>
         <DropdownMenuTrigger render={<StillEpisode {...still} playable aria-label={label} aria-busy={running || undefined} onClick={stop} />} />
-        <ResumeMenu resumeAtMs={resumeAtMs} start={start} />
+        <ResumeMenu key={playable?.ratingKey} resumeAtMs={resumeAtMs} start={start} playable={playable} />
       </DropdownMenu>
     </span>
   );

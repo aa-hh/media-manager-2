@@ -8,10 +8,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,6 +88,28 @@ fun TvButton(
         val tint = content.copy(alpha = 0.8f + 0.2f * progress)
         if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = tint)
         Text(label, style = if (filled) TvText.label else TvText.outlineLabel, color = tint, maxLines = 1)
+    }
+}
+
+/** An icon-only [TvButton] in the Outline look: a 40dp circle with an 18dp icon (the ··· button beside Play). */
+@Composable
+fun TvIconButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val progress by animateFocus(focused)
+    Box(
+        modifier
+            .focusGrow({ progress })
+            .size(40.dp)
+            .border(
+                width = (1.5f + 1.5f * progress).dp,
+                color = lerp(Tokens.input.copy(alpha = 0.4f), Tokens.focusOnDark, progress),
+                shape = CircleShape,
+            )
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(18.dp), tint = Tokens.foreground.copy(alpha = 0.8f + 0.2f * progress))
     }
 }
 

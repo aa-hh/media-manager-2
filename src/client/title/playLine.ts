@@ -92,3 +92,13 @@ export const moviePlayLine = (playable: Playable, runtimeMinutes: number | null,
     resumeAtMs: null,
   };
 };
+
+/**
+ * The ••• menu's "Play … version" entries: one per version other than Plex's default, in the desktop app only and only when
+ * there are two or more. Each resumes when there is a saved position, else starts.
+ */
+export const versionChoices = (mode: PlayMode, playable: Playable, resumeAtMs: number | null) => (
+  mode !== 'desktop' || playable.versions.length < 2 ? [] : playable.versions
+    .filter((version) => version.mediaIndex !== playable.mediaIndex)
+    .map((version) => ({ label: version.label, mediaIndex: version.mediaIndex, from: resumeAtMs === null ? 'start' as const : 'resume' as const }))
+);

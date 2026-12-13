@@ -20,7 +20,7 @@ import { defaultQuality, moviePlayLine, titlePlayMode } from './playLine';
 import { movieWord } from './rows';
 import { SecondVersionRows } from './SecondVersions';
 import { sendAction, TitleHeader, type TitleFact } from './TitleHeader';
-import { startOnPage, TitlePlayLine } from './TitlePlay';
+import { startOnPage, TitlePlayLine, useVersionPlays } from './TitlePlay';
 
 const PickRelease = lazyScreen(() => import('../PickRelease').then((module) => module.PickRelease));
 
@@ -48,6 +48,9 @@ export function MovieOverview({ detail: loaded, watch, downloads, progress, onUn
   const mediaServer = use(MediaServerContext).name;
   const playable = watch !== null && watch.kind === 'ok' ? watch : undefined;
   const mode = titlePlayMode(mediaServer, inDesktopApp(), watch, detail.hasFile && playable !== undefined);
+  const onPlay = startOnPage({ type: 'movie', detail }, watch, null, onUnauthenticated);
+  const playLine = playable === undefined ? undefined : moviePlayLine(playable, detail.runtime, defaultQuality(detail, playable));
+  const playVersions = useVersionPlays(mode, playLine === undefined ? undefined : playable, playLine?.resumeAtMs ?? null, onPlay);
 
   // Optimistic: the bookmark flips at once and flips back with a reason if Radarr refuses.
   const toggleMonitored = async () => {
@@ -89,15 +92,17 @@ export function MovieOverview({ detail: loaded, watch, downloads, progress, onUn
             {word !== null && <Badge variant={wordLook(word, live !== undefined)} percent={live?.percent ?? undefined}>{word.charAt(0).toUpperCase() + word.slice(1)}</Badge>}
           </>
         )}
-        play={mode === 'none' || playable === undefined ? undefined : (
+        play={mode === 'none' || playable === undefined || playLine === undefined ? undefined : (
           <TitlePlayLine
             mode={mode}
-            play={moviePlayLine(playable, detail.runtime, defaultQuality(detail, playable))}
+            play={playLine}
             name={detail.title}
             plexUrl={plexWebUrl(playable.machineIdentifier, playable.ratingKey)}
-            onPlay={startOnPage({ type: 'movie', detail }, watch, null, onUnauthenticated)}
+            onPlay={onPlay}
+            playable={playable}
           />
         )}
+        playVersions={playVersions}
         facts={facts}
         onPick={() => setPicking(!picking)}
         picking={picking}

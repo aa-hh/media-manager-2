@@ -160,5 +160,5 @@ fun titleWatched(detail: MovieDetail): Boolean {
     return watch.kind == "ok" && watch.viewCount > 0
 }
 
-fun playerRouteFor(service: String, id: Int, ratingKey: String, partway: Boolean): PlayerRoute =
-    PlayerRoute(service = service, id = id, ratingKey = ratingKey, resume = partway)
+fun playerRouteFor(service: String, id: Int, ratingKey: String, partway: Boolean, mediaIndex: Int? = null): PlayerRoute =
+    PlayerRoute(service = service, id = id, ratingKey = ratingKey, resume = partway, mediaIndex = mediaIndex)

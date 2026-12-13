@@ -93,7 +93,7 @@ type RowHandlers = {
   details: (key: string) => void;
   closeDetails: (key: string) => void;
   secondVersions: (next: SetStateAction<SecondVersion[]>) => void;
-  play: (episode: EpisodeDetail, from: StartFrom, signal: AbortSignal) => Promise<unknown>;
+  play: (episode: EpisodeDetail, from: StartFrom, signal: AbortSignal, mediaIndex?: number) => Promise<unknown>;
 };
 
 type EpisodeRowProps = {
@@ -177,7 +177,8 @@ const EpisodeRow = memo(function EpisodeRow({
             next={next}
             resumeAtMs={marks.watched === undefined ? null : playable!.viewOffsetMs}
             plexUrl={playable === undefined ? '' : plexWebUrl(machineIdentifier, playable.ratingKey)}
-            onStart={(from, signal) => handlers.play(episode, from, signal)}
+            playable={playable}
+            onStart={(from, signal, mediaIndex) => handlers.play(episode, from, signal, mediaIndex)}
           />
         )}
         secondLine={secondLine === null ? undefined : marks.watched === undefined ? secondLine : <span className="font-medium text-foreground">{secondLine}</span>}
@@ -467,7 +468,7 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
         focusRow(key);
       },
       secondVersions: onSecondVersions,
-      play: (episode, from, signal) => startOnPage({ type: 'tv', detail }, watch, episode, onUnauthenticated)(from, signal),
+      play: (episode, from, signal, mediaIndex) => startOnPage({ type: 'tv', detail }, watch, episode, onUnauthenticated)(from, signal, mediaIndex),
     };
   });
   // Stable for the life of the list, so a memoized row redraws only when its own data changes.
@@ -480,7 +481,7 @@ export function EpisodeRows({ detail, watch, playMode, nextEpisodeId, pickReques
     details: (key) => latest.current?.details(key),
     closeDetails: (key) => latest.current?.closeDetails(key),
     secondVersions: (next) => latest.current?.secondVersions(next),
-    play: (episode, from, signal) => latest.current?.play(episode, from, signal) ?? Promise.resolve(false),
+    play: (episode, from, signal, mediaIndex) => latest.current?.play(episode, from, signal, mediaIndex) ?? Promise.resolve(false),
   }));
 
   if (seasons.length === 0) {

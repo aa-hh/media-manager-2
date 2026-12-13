@@ -25,6 +25,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import io.github.aahh.mediamanager2.tv.api.ApiResult
@@ -45,6 +48,7 @@ import io.github.aahh.mediamanager2.tv.ui.components.EpisodeRow
 import io.github.aahh.mediamanager2.tv.ui.components.ServerImage
 import io.github.aahh.mediamanager2.tv.ui.components.TabRow
 import io.github.aahh.mediamanager2.tv.ui.components.TvButton
+import io.github.aahh.mediamanager2.tv.ui.components.TvIconButton
 import io.github.aahh.mediamanager2.tv.ui.components.TvIcons
 import io.github.aahh.mediamanager2.tv.ui.components.TvText
 import io.github.aahh.mediamanager2.tv.ui.title.episodeLine
@@ -118,6 +122,13 @@ fun ShowScreen(seriesId: Int, library: LibraryApi, downloads: DownloadsFeed?, on
     val today = LocalDate.now()
     val playFocus = remember { FocusRequester() }
     val outlineFocus = remember { FocusRequester() }
+    var pickedVersion by remember(nextPlayable?.ratingKey) { mutableStateOf<Int?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var moreBounds by remember { mutableStateOf(Rect.Zero) }
+    // A pick counts only while the episode still lists that version; otherwise Play uses the default.
+    val pick = pickedVersion?.takeIf { index -> nextPlayable?.versions.orEmpty().any { it.mediaIndex == index } }
+    var picked by remember { mutableIntStateOf(0) }
+    LaunchedEffect(picked) { if (picked > 0) runCatching { playFocus.requestFocus() } }
 
     fun runAction(action: String, error: String, call: suspend () -> ApiResult<Unit?>) {
         if (busy != null) return
@@ -146,7 +157,7 @@ fun ShowScreen(seriesId: Int, library: LibraryApi, downloads: DownloadsFeed?, on
                     if (playLine != null && nextPlayable != null) {
                         TvButton(
                             playLine.label,
-                            onClick = { onNavigate(playerRouteFor("sonarr", seriesId, nextPlayable.ratingKey, playLine.resume)) },
+                            onClick = { onNavigate(playerRouteFor("sonarr", seriesId, nextPlayable.ratingKey, playLine.resume, pick)) },
                             modifier = Modifier.focusRequester(playFocus),
                             icon = TvIcons.PlayArrow,
                         )
@@ -166,6 +177,31 @@ fun ShowScreen(seriesId: Int, library: LibraryApi, downloads: DownloadsFeed?, on
                         kind = ButtonKind.Outline,
                         icon = if (shown.monitored) TvIcons.Bookmark else TvIcons.BookmarkBorder,
                     )
+                    if (next != null && nextPlayable != null && nextPlayable.versions.size >= 2) {
+                        TvIconButton(
+                            TvIcons.MoreHoriz,
+                            "Playback settings",
+                            onClick = { picking = true },
+                            modifier = Modifier.onGloballyPositioned { moreBounds = it.boundsInWindow() },
+                        )
+                        if (picking) {
+                            VersionPicker(
+                                nextPlayable.versions,
+                                current = pick ?: nextPlayable.mediaIndex,
+                                subtitle = "S${next.seasonNumber} E${next.episodeNumber} · ${next.title}",
+                                anchor = moreBounds,
+                                onPick = {
+                                    pickedVersion = it
+                                    picking = false
+                                    picked += 1
+                                },
+                                onDismiss = { picking = false },
+                            )
+                        }
+                    } else {
+                        // With the ··· button gone, the picker must not reopen by itself when it returns.
+                        LaunchedEffect(Unit) { picking = false }
+                    }
                 }
                 if (playLine != null) {
                     Spacer(Modifier.height(12.dp))

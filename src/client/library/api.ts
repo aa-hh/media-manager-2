@@ -53,7 +53,7 @@ export type Playable = {
   ratingKey: string;
   mediaIndex: number;
   partId: number;
-  versions: Array<{ mediaIndex: number; partId: number; file: string }>;
+  versions: Array<{ mediaIndex: number; partId: number; file: string; label: string }>;
   viewOffsetMs: number | null;
   durationMs: number | null;
   viewCount: number;

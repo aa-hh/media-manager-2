@@ -114,7 +114,8 @@ sealed interface Route
 @Serializable data class ReleasesRoute(val service: String, val id: Int) : Route
 /**
  * Plays a title ([service] and [id] as the library names it; [ratingKey] is the Plex item to start and [resume] asks Plex
- * to resume it), or a Plex list from its start ([playlistId], [shuffle]).
+ * to resume it; [mediaIndex] is the version to play, the default when null), or a Plex list from its start ([playlistId],
+ * [shuffle]).
  */
 @Serializable data class PlayerRoute(
     val service: String? = null,
@@ -123,6 +124,7 @@ sealed interface Route
     val resume: Boolean = false,
     val playlistId: String? = null,
     val shuffle: Boolean = false,
+    val mediaIndex: Int? = null,
 ) : Route
 
 /**

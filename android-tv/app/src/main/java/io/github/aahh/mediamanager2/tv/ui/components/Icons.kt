@@ -113,6 +113,7 @@ object TvIcons {
             .build()
     }
     val Add by lazy { icon("add", "M20 13H13V20H11V13H4V11H11V4H13V11H20V13Z") }
+    val MoreHoriz by lazy { icon("more_horiz", "M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z") }
     val Check by lazy {
         icon(
             "check",

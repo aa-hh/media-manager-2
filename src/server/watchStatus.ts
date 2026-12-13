@@ -44,7 +44,7 @@ type Playable = {
   ratingKey: string;
   mediaIndex: number;
   partId: number;
-  versions: Array<{ mediaIndex: number; partId: number; file: string }>;
+  versions: Array<{ mediaIndex: number; partId: number; file: string; label: string }>;
   viewOffsetMs: number | null;
   durationMs: number | null;
   viewCount: number;
@@ -105,25 +105,36 @@ const partFiles = (item: Item) => media(item).flatMap((entry) => (Array.isArray(
 const guids = (item: Item) => (Array.isArray(item.Guid) ? item.Guid : []).flatMap((guid) => (isRecord(guid) && typeof guid.id === 'string' ? [guid.id] : []));
 const episodeNumberKey = (showKey: string, season: unknown, episode: unknown) => `${showKey}/${key(season)}/${key(episode)}`;
 const progress = (item: Item) => ({ viewOffsetMs: num(item.viewOffset), durationMs: num(item.duration), lastViewedAt: num(item.lastViewedAt) });
+// A version's name for a picker: Plex's resolution ("1080p", "4K", "SD"), then the file's size when Plex lists one.
+const versionLabel = (entry: Item, part: Item, height: number) => {
+  const resolution = key(entry.videoResolution)?.toLowerCase();
+  const name = resolution === '4k' ? '4K'
+    : resolution === 'sd' ? 'SD'
+      : resolution !== undefined && /^\d+$/.test(resolution) ? `${resolution}p`
+        : height > 0 ? `${height}p` : 'Unknown';
+  const size = num(part.size);
+  if (size === null || size <= 0) return name;
+  return `${name} · ${size >= 1_000_000_000 ? `${(size / 1_000_000_000).toFixed(1)} GB` : `${Math.round(size / 1_000_000)} MB`}`;
+};
 
-// The tallest version plays by default, the higher bitrate breaking a tie; every version stays listed.
+// The tallest version plays by default, the higher bitrate breaking a tie; every version stays listed, best first.
 const playable = (item: Item): Playable | null => {
   const ratingKey = key(item.ratingKey);
   const versions = (Array.isArray(item.Media) ? item.Media : []).flatMap((entry, mediaIndex) => {
     const part = isRecord(entry) && Array.isArray(entry.Part) ? entry.Part[0] : undefined;
     return isRecord(entry) && isRecord(part) && typeof part.id === 'number' && typeof part.file === 'string'
-      ? [{ mediaIndex, partId: part.id, file: part.file, height: num(entry.height) ?? 0, bitrate: num(entry.bitrate) ?? 0 }]
+      ? [{ mediaIndex, partId: part.id, file: part.file, height: num(entry.height) ?? 0, bitrate: num(entry.bitrate) ?? 0,
+        label: versionLabel(entry, part, num(entry.height) ?? 0) }]
       : [];
   });
-  const best = versions.reduce<(typeof versions)[number] | undefined>((top, version) => (
-    top === undefined || version.height > top.height || (version.height === top.height && version.bitrate > top.bitrate) ? version : top
-  ), undefined);
+  versions.sort((a, b) => b.height - a.height || b.bitrate - a.bitrate);
+  const best = versions[0];
   if (ratingKey === null || best === undefined) return null;
   return {
     ratingKey,
     mediaIndex: best.mediaIndex,
     partId: best.partId,
-    versions: versions.map(({ mediaIndex, partId, file }) => ({ mediaIndex, partId, file })),
+    versions: versions.map(({ mediaIndex, partId, file, label }) => ({ mediaIndex, partId, file, label })),
     ...progress(item),
     viewCount: num(item.viewCount) ?? 0,
   };

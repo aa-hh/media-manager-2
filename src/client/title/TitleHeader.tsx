@@ -1,4 +1,4 @@
-import { Ellipsis, ExternalLink, History as HistoryIcon, List, RefreshCw, Search, SlidersHorizontal, Star, Tag, Trash2, X } from 'lucide-react';
+import { Ellipsis, ExternalLink, History as HistoryIcon, List, Play, RefreshCw, Search, SlidersHorizontal, Star, Tag, Trash2, X } from 'lucide-react';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -243,7 +243,7 @@ function OverviewBand({ subject, owned, library }: { subject: Subject; owned: bo
 
 type Sent = 'sending' | 'sent' | 'failed';
 
-export function TitleHeader({ subject, owned, badges, play, facts, monitored, onToggleMonitored, monitorProblem, history, onPick, picking = false, compact = false, onChangeMonitoring, add, addAction, onUnauthenticated }: {
+export function TitleHeader({ subject, owned, badges, play, facts, monitored, onToggleMonitored, monitorProblem, history, onPick, picking = false, compact = false, onChangeMonitoring, add, addAction, playVersions, onUnauthenticated }: {
   subject: Subject;
   owned: boolean;
   /** Status Badges under the meta line. */
@@ -266,6 +266,8 @@ export function TitleHeader({ subject, owned, badges, play, facts, monitored, on
   add?: ReactNode;
   /** The Add to library button for a title not yet in the library; drawn in the primary action slot. */
   addAction?: ReactNode;
+  /** "Play … version" entries at the top of the ••• menu (useVersionPlays). */
+  playVersions?: { label: string; onPlay: () => void }[];
   onUnauthenticated: () => void;
 }) {
   const { detail } = subject;
@@ -313,6 +315,14 @@ export function TitleHeader({ subject, owned, badges, play, facts, monitored, on
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant={compact ? 'ghost' : 'outline'} size="large" iconOnly icon={<Ellipsis />} aria-label="More actions" />} />
       <DropdownMenuContent>
+        {playVersions !== undefined && playVersions.length > 0 && (
+          <>
+            {playVersions.map((version, position) => (
+              <DropdownMenuItem key={position} icon={<Play />} onClick={version.onPlay}>Play {version.label} version</DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuItem icon={<RefreshCw />} disabled={refresh === 'sending'} onClick={() => void send('/api/library/refresh', setRefresh)}>Refresh</DropdownMenuItem>
         {history !== undefined && (
           <DropdownMenuItem icon={<HistoryIcon />} onClick={() => setShowHistory(!showHistory)}>{showHistory ? 'Hide history' : 'History'}</DropdownMenuItem>

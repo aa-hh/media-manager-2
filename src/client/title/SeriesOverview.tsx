@@ -16,7 +16,7 @@ import { History } from './History';
 import { nextEpisode, playableEpisode, seriesPlayLine, titlePlayMode } from './playLine';
 import { episodeWord } from './rows';
 import { episodeCode as code, sendAction, TitleHeader, type TitleFact } from './TitleHeader';
-import { startOnPage, TitlePlayLine } from './TitlePlay';
+import { startOnPage, TitlePlayLine, useVersionPlays } from './TitlePlay';
 
 const MAX_EPISODE_IDS = 100;
 
@@ -166,15 +166,20 @@ export function SeriesOverview({ detail: loaded, watch, protectedIds, downloads,
   const mode = titlePlayMode(mediaServer, inDesktopApp(), watch, detail.episodes.some((episode) => playableEpisode(episode, watch) !== undefined));
   const next = nextEpisode(detail.episodes, watch);
   const nextPlayable = next === undefined ? undefined : playableEpisode(next, watch);
-  const play = mode === 'none' || next === undefined || nextPlayable === undefined || watch === null || watch.kind !== 'ok' ? undefined : (
+  const onPlay = next === undefined ? undefined : startOnPage({ type: 'tv', detail }, watch, next, onUnauthenticated);
+  const playLine = next === undefined || nextPlayable === undefined ? undefined : seriesPlayLine(next, nextPlayable);
+  const play = mode === 'none' || onPlay === undefined || playLine === undefined || nextPlayable === undefined || watch === null || watch.kind !== 'ok' ? undefined : (
     <TitlePlayLine
       mode={mode}
-      play={seriesPlayLine(next, nextPlayable)}
+      play={playLine}
       name={detail.title}
       plexUrl={plexWebUrl(watch.machineIdentifier, nextPlayable.ratingKey)}
-      onPlay={startOnPage({ type: 'tv', detail }, watch, next, onUnauthenticated)}
+      onPlay={onPlay}
+      playable={nextPlayable}
     />
   );
+  const playVersions = useVersionPlays(mode, onPlay === undefined || playLine === undefined ? undefined : nextPlayable, playLine?.resumeAtMs ?? null,
+    onPlay ?? (() => Promise.resolve()));
   const badges = (
     <>
       <Badge variant="strong">In library · {statistics.episodeFileCount} of {plural(statistics.episodeCount, 'episode')}</Badge>
@@ -194,6 +199,7 @@ export function SeriesOverview({ detail: loaded, watch, protectedIds, downloads,
         owned
         badges={badges}
         play={play}
+        playVersions={playVersions}
         facts={facts}
         onPick={() => setPickRequest((count) => count + 1)}
         onChangeMonitoring={() => setChanging(!changing)}

@@ -4354,8 +4354,8 @@ test('watch status from Plex marks library titles, both title pages and Continue
     {
       ratingKey: '100', type: 'movie', Guid: [{ id: 'tmdb://693134' }], viewOffset: 600000, duration: 9960000, viewCount: 1, lastViewedAt: 1800000000, addedAt: 1700000100,
       Media: [
-        { id: 11, height: 1080, bitrate: 8000, container: 'mkv', Part: [{ id: 111, key: '/library/parts/111/file.mkv', file: dune1080 }] },
-        { id: 12, height: 2160, bitrate: 40000, container: 'mkv', Part: [{ id: 122, key: '/library/parts/122/file.mkv', file: dune2160 }] },
+        { id: 11, height: 1080, bitrate: 8000, videoResolution: '1080', container: 'mkv', Part: [{ id: 111, key: '/library/parts/111/file.mkv', file: dune1080, size: 17_900_000_000 }] },
+        { id: 12, height: 2160, bitrate: 40000, videoResolution: '4k', container: 'mkv', Part: [{ id: 122, key: '/library/parts/122/file.mkv', file: dune2160, size: 62_340_000_000 }] },
       ],
     },
     {
@@ -4366,7 +4366,7 @@ test('watch status from Plex marks library titles, both title pages and Continue
   const shows = [{ ratingKey: '300', type: 'show', Guid: [{ id: 'tvdb://371980' }], leafCount: 19, viewedLeafCount: 3, lastViewedAt: 1800000100 }];
   const episodes = [{
     ratingKey: '302', type: 'episode', grandparentRatingKey: '300', parentIndex: 1, index: 2, viewOffset: 2511000, duration: 3300000, addedAt: 1700000300,
-    Media: [{ id: 31, height: 2160, bitrate: 20000, container: 'mkv', Part: [{ id: 3021, file: '/plex/tv/Severance/S01E02.mkv' }] }],
+    Media: [{ id: 31, height: 2160, bitrate: 20000, videoResolution: 'sd', container: 'mkv', Part: [{ id: 3021, file: '/plex/tv/Severance/S01E02.mkv', size: 734_000_000 }] }],
   }];
   const continueWatching = [
     { ratingKey: '302', type: 'episode', grandparentRatingKey: '300', parentIndex: 1, index: 2, title: 'Half Loop', viewOffset: 2511000, duration: 3300000, lastViewedAt: 1800000200 },
@@ -4441,14 +4441,22 @@ test('watch status from Plex marks library titles, both title pages and Continue
     return { writes, fetch };
   };
 
-  // Picking the first Media entry instead of the tallest, or pairing a mediaIndex with another entry's part, turns this red.
+  // Picking the first Media entry instead of the tallest, or pairing a mediaIndex with another entry's part, turns this red;
+  // so does a version label that drops the file size, misreads Plex's videoResolution or skips the height fallback,
+  // or listing versions in Plex's order instead of best first.
   await t.test('a second version plays the tallest file and both stay listed', async () => {
-    const { body } = await connect().get('/movie/9');
+    const { get } = connect();
+    const { body } = await get('/movie/9');
     assert.equal(body.watch.kind, 'ok');
     assert.equal(body.watch.machineIdentifier, 'plex-machine-1');
     assert.deepEqual([body.watch.ratingKey, body.watch.mediaIndex, body.watch.partId], ['100', 1, 122]);
-    assert.deepEqual(body.watch.versions, [{ mediaIndex: 0, partId: 111, file: dune1080 }, { mediaIndex: 1, partId: 122, file: dune2160 }]);
+    assert.deepEqual(body.watch.versions, [
+      { mediaIndex: 1, partId: 122, file: dune2160, label: '4K · 62.3 GB' },
+      { mediaIndex: 0, partId: 111, file: dune1080, label: '1080p · 17.9 GB' },
+    ]);
     assert.deepEqual([body.watch.viewOffsetMs, body.watch.durationMs, body.watch.viewCount], [600000, 9960000, 1]);
+    assert.equal((await get('/movie/10')).body.watch.versions[0].label, '1080p');
+    assert.equal((await get('/series/7')).body.watch.episodes['70'].versions[0].label, 'SD · 734 MB');
   });
 
   // Dropping the Guid fallback, or matching episodes by anything but season and episode number, turns this red.
@@ -14765,7 +14773,7 @@ test('title page Play follows Plex watch status', async (t) => {
   const source = async (path) => stripTypeScriptTypes(await readFile(new URL(path, import.meta.url), 'utf8'));
   const asUrl = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
   const watchUrl = asUrl(await source('../src/client/library/watch.ts'));
-  const { titlePlayMode, nextEpisode, rowSecondLine, seriesPlayLine, moviePlayLine, defaultQuality } = await import(
+  const { titlePlayMode, nextEpisode, rowSecondLine, seriesPlayLine, moviePlayLine, defaultQuality, versionChoices } = await import(
     asUrl((await source('../src/client/title/playLine.ts')).replace("'../library/watch'", JSON.stringify(watchUrl))));
 
   const min = 60_000;
@@ -14783,6 +14791,19 @@ test('title page Play follows Plex watch status', async (t) => {
     assert.equal(titlePlayMode('plex', true, { kind: 'unavailable' }, true), 'none');
     assert.equal(titlePlayMode('plex', true, null, true), 'none');
     assert.equal(titlePlayMode('plex', true, watch, false), 'none');
+  });
+
+  // Listing the default version, offering versions in a plain browser or with one version, or starting from the beginning
+  // when there is a saved position turns this red.
+  await t.test('the ••• menu offers the versions Play does not start', () => {
+    const two = playable({ mediaIndex: 1, versions: [
+      { mediaIndex: 1, partId: 2, file: '/media/b.mkv', label: '4K · 62.3 GB' },
+      { mediaIndex: 0, partId: 1, file: '/media/a.mkv', label: '1080p · 17.9 GB' },
+    ] });
+    assert.deepEqual(versionChoices('desktop', two, null), [{ label: '1080p · 17.9 GB', mediaIndex: 0, from: 'start' }]);
+    assert.deepEqual(versionChoices('desktop', two, 21 * min), [{ label: '1080p · 17.9 GB', mediaIndex: 0, from: 'resume' }]);
+    assert.deepEqual(versionChoices('plex-web', two, null), []);
+    assert.deepEqual(versionChoices('desktop', playable(), null), []);
   });
 
   // Picking an episode Plex does not have, one without a Sonarr file, or a special before season 1 turns this red.
@@ -14828,7 +14849,7 @@ test('watch screens: episode state, season order, opening episode, button words 
   const watchUrl = asUrl(await source('../src/client/library/watch.ts'));
   const playLineUrl = asUrl((await source('../src/client/title/playLine.ts')).replace("'../library/watch'", JSON.stringify(watchUrl)));
   const { episodeState, seasonOrder, seasonName, openingEpisode, episodeButton, episodeMeta, movieButton, unwatchedPicture, showRatings, movieRatings, castPhotoUrl,
-    episodesInOrder, mayTakeHero, seasonEpisode, descriptionHidden, movieWatched } = await import(
+    episodesInOrder, mayTakeHero, seasonEpisode, descriptionHidden, movieWatched, pickedVersion } = await import(
     asUrl((await source('../src/client/watch/model.ts')).replace("'../library/watch'", JSON.stringify(watchUrl)).replace("'../title/playLine'", JSON.stringify(playLineUrl))));
 
   const min = 60_000;
@@ -14924,6 +14945,13 @@ test('watch screens: episode state, season order, opening episode, button words 
       [episode(1, 1, 1, { runtime: null }), 'unwatched', playable({ durationMs: null }), ''],
     ];
     for (const [row, state, item, text] of rows) assert.equal(episodeMeta(row, state, item), text, state);
+  });
+
+  // Keeping a pick after the hero moves to another item, or playing a version Plex no longer lists, turns a row red.
+  await t.test('which version Play starts', () => {
+    const item = playable({ ratingKey: 'k', mediaIndex: 1, versions: [{ mediaIndex: 0 }, { mediaIndex: 1 }] });
+    const rows = [[null, 1], [{ ratingKey: 'k', mediaIndex: 0 }, 0], [{ ratingKey: 'other', mediaIndex: 0 }, 1], [{ ratingKey: 'k', mediaIndex: 2 }, 1]];
+    for (const [picked, mediaIndex] of rows) assert.equal(pickedVersion(item, picked), mediaIndex, JSON.stringify(picked));
   });
 
   // Picking by anything but episode id modulo the list, or not falling back to the season's hero, turns this red.

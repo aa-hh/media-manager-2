@@ -16,8 +16,8 @@ import { MediaServerContext } from '../mediaServer';
 import { preloadImages, useLocation, useScreenReady } from '../navigation';
 import { titlePlayMode } from '../title/playLine';
 import { startOnPage } from '../title/TitlePlay';
-import { castPhotoUrl, movieButton, movieRatings, movieWatched } from './model';
-import { followLink, useMarkWatched, usePlay, watchSkeleton } from './ShowScreen';
+import { castPhotoUrl, movieButton, movieRatings, movieWatched, pickedVersion } from './model';
+import { followLink, PlaybackSettings, useMarkWatched, usePlay, watchSkeleton } from './ShowScreen';
 
 type Detail = OwnedMovieDetail & { watch: MovieWatch };
 type Load = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; detail: Detail };
@@ -39,6 +39,8 @@ export function FilmScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
   const id = Number.isInteger(raw) && raw > 0 ? raw : null;
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  // The picked version: kept only on this screen, and only while it is this film's.
+  const [picked, setPicked] = useState<{ ratingKey: string; mediaIndex: number } | null>(null);
   const mediaServer = use(MediaServerContext).name;
 
   useLayoutEffect(() => forceDarkTheme(), []);
@@ -92,7 +94,8 @@ export function FilmScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
     const button = movieButton(watch, detail.runtime);
     const ok = watch !== null && watch.kind === 'ok' ? watch : null;
     const mode = titlePlayMode(mediaServer, inDesktopApp(), watch, detail.hasFile && ok !== null);
-    const play = (from: StartFrom) => start((signal) => startOnPage({ type: 'movie', detail }, watch, null, onUnauthenticated)(from, signal));
+    const version = ok === null ? undefined : pickedVersion(ok, picked);
+    const play = (from: StartFrom) => start((signal) => startOnPage({ type: 'movie', detail }, watch, null, onUnauthenticated)(from, signal, version));
     const manage = (
       <Button key="manage" variant="outline" size={button === null ? 'large' : 'default'} nativeButton={false} icon={<Settings aria-hidden="true" />} render={<a href={`/movie/${detail.id}`} onClick={followLink(`/movie/${detail.id}`)} />}>
         Manage {detail.title}
@@ -128,6 +131,11 @@ export function FilmScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
           title={label}
           onClick={() => void mark('movie', `/api/library/radarr/${detail.id}/watched`, !isWatched)}
         />,
+      );
+    }
+    if (mode === 'desktop' && button !== null && ok !== null && version !== undefined && ok.versions.length >= 2) {
+      actions.push(
+        <PlaybackSettings key="settings" versions={ok.versions} value={version} onChange={(mediaIndex) => setPicked({ ratingKey: ok.ratingKey, mediaIndex })} />,
       );
     }
     // With nothing to play, Manage is the first control.

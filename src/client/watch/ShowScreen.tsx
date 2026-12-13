@@ -1,8 +1,11 @@
 // A show's watch screen (W1, W2): https://www.figma.com/design/dFQMjELOx6ObLS0qOG3NCF/?node-id=100-7588, node-id=100-8200
-import { Check, CircleCheck, Play, RotateCcw, RotateCw, Settings } from 'lucide-react';
+import { Check, CircleCheck, Ellipsis, Play, RotateCcw, RotateCw, Settings } from 'lucide-react';
 import { use, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Callout } from '@/components/ui/callout';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList } from '@/components/ui/tabs-trigger';
 import { WatchCast, type WatchCastMember } from '@/components/ui/watch-cast';
@@ -13,7 +16,7 @@ import { WatchSeasonTab } from '@/components/ui/watch-season-tab';
 import { Arrival } from '../Arrival';
 import { inDesktopApp } from '../desktopBridge';
 import { useWatchChange } from '../downloads/useDownloads';
-import { getJson, postJson, type EpisodeDetail, type SeriesDetail, type SeriesWatch } from '../library/api';
+import { getJson, postJson, type EpisodeDetail, type Playable, type SeriesDetail, type SeriesWatch } from '../library/api';
 import { plexWebUrl, type StartFrom } from '../library/watch';
 import { forceDarkTheme } from '../lib/theme';
 import { MediaServerContext } from '../mediaServer';
@@ -22,7 +25,8 @@ import { itemMarks, nextEpisode, playableEpisode, titlePlayMode } from '../title
 import { relativeAirDate } from '../title/rows';
 import { startOnPage } from '../title/TitlePlay';
 import {
-  descriptionHidden, episodeButton, episodeMeta, episodesInOrder, episodeState, mayTakeHero, openingEpisode, seasonEpisode, seasonName, seasonOrder, showRatings, unwatchedPicture,
+  descriptionHidden, episodeButton, episodeMeta, episodesInOrder, episodeState, mayTakeHero, openingEpisode, pickedVersion, seasonEpisode, seasonName, seasonOrder, showRatings,
+  unwatchedPicture,
 } from './model';
 
 type Detail = SeriesDetail & { watch: SeriesWatch };
@@ -88,6 +92,29 @@ export const usePlay = () => {
   return { playing: running !== null, start };
 };
 
+/** The hero's ••• button: the Version picker, for an item with two or more versions. Picking closes the menu. */
+export function PlaybackSettings({ versions, value, onChange }: {
+  versions: Playable['versions'];
+  value: number;
+  onChange: (mediaIndex: number) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" size="large" iconOnly icon={<Ellipsis />} aria-label="Playback settings" title="Playback settings" />} />
+      <DropdownMenuContent>
+        <DropdownMenuGroup>
+          <DropdownMenuGroupLabel>Version</DropdownMenuGroupLabel>
+          <DropdownMenuRadioGroup value={String(value)} onValueChange={(picked) => onChange(Number(picked))}>
+            {versions.map((version) => (
+              <DropdownMenuRadioItem key={version.mediaIndex} value={String(version.mediaIndex)} closeOnClick>{version.label}</DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export const watchSkeleton = (
   <div role="status" aria-label="Loading" className="flex flex-col gap-4 pt-8">
     <Skeleton className="h-24 w-120" />
@@ -106,6 +133,8 @@ export function ShowScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
   const [hero, setHero] = useState<Hero | null>(null);
   const [revealed, setRevealed] = useState<number | null>(null);
   const [cast, setCast] = useState<WatchCastMember[]>([]);
+  // The hero's picked version: kept only on this screen, and only while the hero shows that item.
+  const [picked, setPicked] = useState<{ ratingKey: string; mediaIndex: number } | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const scrolledOnLoad = useRef(false);
   const mediaServer = use(MediaServerContext).name;
@@ -201,6 +230,7 @@ export function ShowScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
     const heroEpisode = hero === null ? undefined : episodes.find((episode) => episode.id === hero.id);
     const heroState = heroEpisode === undefined ? undefined : states.get(heroEpisode.id);
     const heroPlayable = heroEpisode === undefined ? undefined : playableEpisode(heroEpisode, watch);
+    const heroVersion = heroPlayable === undefined ? undefined : pickedVersion(heroPlayable, picked);
     const selectedSeason = heroEpisode?.seasonNumber;
     const mode = titlePlayMode(mediaServer, inDesktopApp(), watch, heroPlayable !== undefined);
     // The cards' Play does not depend on the hero episode; a card dims and hides Play itself when its episode cannot play.
@@ -209,7 +239,7 @@ export function ShowScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
     const openingIndex = Math.max(0, episodes.findIndex((episode) => episode.id === load.openingId));
     const now = Date.now();
 
-    const play = (episode: EpisodeDetail, from: StartFrom) => start((signal) => startOnPage({ type: 'tv', detail }, watch, episode, onUnauthenticated)(from, signal));
+    const play = (episode: EpisodeDetail, from: StartFrom, mediaIndex?: number) => start((signal) => startOnPage({ type: 'tv', detail }, watch, episode, onUnauthenticated)(from, signal, mediaIndex));
     const openInPlex = (episode: EpisodeDetail) => {
       const playable = playableEpisode(episode, watch);
       if (playable !== undefined && watch !== null && watch.kind === 'ok') window.open(plexWebUrl(watch.machineIdentifier, playable.ratingKey), '_blank', 'noopener,noreferrer');
@@ -253,10 +283,10 @@ export function ShowScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
     const actions: ReactNode[] = [];
     if (heroEpisode !== undefined && button !== null && mode === 'desktop') {
       actions.push(
-        <Button key="play" size="large" icon={<Play aria-hidden="true" />} loading={playing} onClick={() => play(heroEpisode, button.resume ? 'resume' : 'start')}>{button.label}</Button>,
+        <Button key="play" size="large" icon={<Play aria-hidden="true" />} loading={playing} onClick={() => play(heroEpisode, button.resume ? 'resume' : 'start', heroVersion)}>{button.label}</Button>,
       );
       if (button.resume) {
-        actions.push(<Button key="start" variant="outline" size="large" iconOnly icon={<RotateCcw />} aria-label="Play from start" title="Play from start" onClick={() => play(heroEpisode, 'start')} />);
+        actions.push(<Button key="start" variant="outline" size="large" iconOnly icon={<RotateCcw />} aria-label="Play from start" title="Play from start" onClick={() => play(heroEpisode, 'start', heroVersion)} />);
       }
     }
     if (heroEpisode !== undefined && button !== null && mode === 'plex-web' && heroPlayable !== undefined && watch !== null && watch.kind === 'ok') {
@@ -280,6 +310,16 @@ export function ShowScreen({ onUnauthenticated }: { onUnauthenticated: () => voi
           aria-label={label}
           title={label}
           onClick={() => void mark(`episode:${heroEpisode.id}`, `/api/library/sonarr/${detail.id}/episodes/${heroEpisode.id}/watched`, !isWatched)}
+        />,
+      );
+    }
+    if (mode === 'desktop' && button !== null && heroPlayable !== undefined && heroVersion !== undefined && heroPlayable.versions.length >= 2) {
+      actions.push(
+        <PlaybackSettings
+          key="settings"
+          versions={heroPlayable.versions}
+          value={heroVersion}
+          onChange={(mediaIndex) => setPicked({ ratingKey: heroPlayable.ratingKey, mediaIndex })}
         />,
       );
     }
