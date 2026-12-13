@@ -30,7 +30,7 @@ export const Resume: Story = {
   play: async ({ canvas, args, userEvent }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Resume S2 E4: Severance' }));
     await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Resume from 21:00' }));
-    await expect(args.onPlay).toHaveBeenCalledWith('resume', expect.any(AbortSignal));
+    await expect(args.onPlay).toHaveBeenCalledWith('resume', expect.any(AbortSignal), undefined);
   },
 };
 
@@ -39,7 +39,7 @@ export const PlayNext: Story = {
   args: { play: { label: 'Play S3 E5', line1: 'S3 E5 · Attila', line2: '56 min', resumeAtMs: null } },
   play: async ({ canvas, args, userEvent }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Play S3 E5: Severance' }));
-    await expect(args.onPlay).toHaveBeenCalledWith('start', expect.any(AbortSignal));
+    await expect(args.onPlay).toHaveBeenCalledWith('start', expect.any(AbortSignal), undefined);
   },
 };
 
@@ -65,7 +65,7 @@ export const StillResume: Story = {
   play: async ({ canvas, args, userEvent }) => {
     await userEvent.click(canvas.getByRole('button', { name: 'Resume E04' }));
     await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Play from the start' }));
-    await expect(args.onPlay).toHaveBeenCalledWith('start', expect.any(AbortSignal));
+    await expect(args.onPlay).toHaveBeenCalledWith('start', expect.any(AbortSignal), undefined);
   },
 };
 
@@ -75,7 +75,7 @@ export const StillPlay: Story = {
   play: async ({ canvas, args, userEvent }) => {
     canvas.getByRole('button', { name: 'Play E06' }).focus();
     await userEvent.keyboard('{Enter}');
-    await expect(args.onPlay).toHaveBeenCalledWith('start', expect.any(AbortSignal));
+    await expect(args.onPlay).toHaveBeenCalledWith('start', expect.any(AbortSignal), undefined);
   },
 };
 
