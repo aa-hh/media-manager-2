@@ -69,7 +69,7 @@ const tmdbProblem = (outcome: ServiceOutcome) => {
   return undefined;
 };
 
-// The server's first line is the library's results with both services pending; only its last line has none pending.
+// Every line but the server's last has a service pending; a search with nothing to look up is one line with every service skipped.
 const pendingServices = ({ services }: SearchResponse) => [
   ...(services.sonarr.kind === 'pending' ? ['Sonarr'] : []),
   ...(services.radarr.kind === 'pending' ? ['Radarr'] : []),
@@ -123,7 +123,7 @@ export function useSearch(onUnauthenticated: () => void) {
         return;
       }
       if (!response.ok || response.body === null) throw new Error();
-      // The first line is the library's results with both services pending; only the last line has none pending.
+      // The first line holds the library's rows (and, with a TMDB key, the popular titles'); only the last line has no service pending.
       let last: SearchResponse | undefined;
       let buffered = '';
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

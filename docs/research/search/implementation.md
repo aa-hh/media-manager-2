@@ -81,8 +81,8 @@ As in [signal-pipeline.md](signal-pipeline.md), with two differences from that r
 | New jobs | `search-signals` (every 10 min), `search-log` (every 5 min), popular-titles refresh (weekly, plus daily trending and upcoming) |
 | New routes | `POST /api/search/click` |
 | Outside calls | About 10,000 TMDB calls a week, plus one TMDB search per pause in typing. Fewer Sonarr and Radarr calls than today |
-| Disk | About 45 to 50 MB more in the database (index, copy), plus up to about 22 MB of search log at 90 days. Backups grow by the same |
-| Memory | A few MB |
+| Disk | About 82 MB for the popular-titles copy (one copy, rebuilt in place) plus the library index, and up to about 22 MB of search log at 90 days. Backups grow by the same |
+| Memory | A few MB while searching. The weekly refresh holds about 197,000 titles in memory for the 4 or so minutes it fetches |
 
 ## Order of work
 

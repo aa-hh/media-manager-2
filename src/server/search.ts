@@ -3,7 +3,7 @@ import { type Context, Hono } from 'hono';
 import { stream } from 'hono/streaming';
 import { type ArrServices, type Image, type Movie, parseMovie, parseSeries, type Result, type Series } from './services/arr.js';
 import type { createTmdb } from './services/tmdb.js';
-import type { PopularTitle } from './popularTitles.js';
+import { type PopularTitle, releaseTime } from './popularTitles.js';
 import { cleanSearchText, findCandidates, nameForms, type SearchInputs, searchInputs, withoutArticle } from './searchIndex.js';
 import { pastPickValues, recordSearchClick, recordSearchText, type SearchLogKey, type ShownRow } from './searchLog.js';
 import { type RankedCandidate, rankSearch, type SearchCandidate as RankingCandidate } from './searchRanking.js';
@@ -147,11 +147,6 @@ const toMovie = (record: Movie): SearchResult | undefined => {
 export type TmdbSearch = {
   tmdb: Pick<ReturnType<typeof createTmdb>, 'configured' | 'searchMulti'>;
   popular: { find(cleaned: string): PopularTitle[] };
-};
-
-const releaseTime = (date: string | null): number | null => {
-  const parsed = date === null ? Number.NaN : Date.parse(date);
-  return Number.isNaN(parsed) ? null : parsed;
 };
 
 // A title from TMDB as a row: Sonarr adds a show and Radarr a film, so each row names the service that would add it.

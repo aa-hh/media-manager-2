@@ -48,7 +48,7 @@ const BUILT_AT = 'search.popularBuiltAt';
 const DAILY_AT = 'search.popularDailyAt';
 const VERSION = 'search.popularVersion';
 
-const time = (date: string | null): number | null => {
+export const releaseTime = (date: string | null): number | null => {
   const parsed = date === null ? Number.NaN : Date.parse(date);
   return Number.isNaN(parsed) ? null : parsed;
 };
@@ -108,7 +108,7 @@ export const createPopularTitles = ({
   // The caller holds the transaction.
   const insert = (id: number, item: Omit<TmdbSearchItem, 'overview'>) => {
     insertTitle.run(
-      id, item.mediaType, item.id, item.title, item.originalTitle, year(item.date), time(item.date),
+      id, item.mediaType, item.id, item.title, item.originalTitle, year(item.date), releaseTime(item.date),
       item.popularity, item.voteCount, item.voteAverage, item.posterPath,
     );
     const names: SearchName[] = [];
