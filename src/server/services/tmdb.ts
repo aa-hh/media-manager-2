@@ -33,6 +33,19 @@ export type TmdbListItem = {
   popularity: number | null;
 };
 export type TmdbPage = { page: number; totalPages: number; totalResults: number; results: TmdbListItem[] };
+export type TmdbSearchItem = {
+  id: number;
+  mediaType: TmdbMediaType;
+  title: string;
+  originalTitle: string | null;
+  overview: string | null;
+  posterPath: string | null;
+  date: string | null;
+  popularity: number | null;
+  voteCount: number | null;
+  voteAverage: number | null;
+};
+export type TmdbSearchPage = { totalPages: number; results: TmdbSearchItem[] };
 export type TmdbGenre = { id: number; name: string };
 export type TmdbRegion = { code: string; name: string };
 export type TmdbProvider = { id: number; name: string; logoPath: string | null };
@@ -85,6 +98,31 @@ const listItem = (item: Record<string, unknown>, fallback: TmdbMediaType | null)
   };
 };
 const listItems = (value: unknown, fallback: TmdbMediaType | null) => records(value).flatMap((item) => listItem(item, fallback) ?? []);
+
+// An item's own media_type wins over the list's type, so a person in a mixed list is dropped rather than read as a title.
+const searchItem = (item: Record<string, unknown>, fallback: TmdbMediaType | null): TmdbSearchItem[] => {
+  const id = number(item.id);
+  const mediaType = item.media_type ?? fallback;
+  const title = text(item.title) ?? text(item.name);
+  if (id === null || title === null || (mediaType !== 'movie' && mediaType !== 'tv')) return [];
+  return [{
+    id,
+    mediaType,
+    title,
+    originalTitle: text(item.original_title) ?? text(item.original_name),
+    overview: text(item.overview),
+    posterPath: text(item.poster_path),
+    date: text(item.release_date) ?? text(item.first_air_date),
+    popularity: number(item.popularity),
+    voteCount: number(item.vote_count),
+    voteAverage: number(item.vote_average),
+  }];
+};
+
+const searchPage = (body: unknown, fallback: TmdbMediaType | null): TmdbSearchPage => {
+  const root = isRecord(body) ? body : {};
+  return { totalPages: number(root.total_pages) ?? 0, results: records(root.results).flatMap((item) => searchItem(item, fallback)) };
+};
 
 const page = (body: unknown, fallback: TmdbMediaType | null): TmdbPage => {
   const root = isRecord(body) ? body : {};
@@ -333,6 +371,27 @@ export const createTmdb = (database: DatabaseSync, options: ServiceOptions & { n
     };
   });
 
+  const configured = () => apiKey() !== undefined;
+
+  // The next three skip the cache: a full copy reads about 10,000 pages, and typed text never repeats often enough to keep.
+  const searchRead = async (operation: string, path: string, query: Record<string, string | number>, fallback: TmdbMediaType | null): Promise<Result<TmdbSearchPage>> => {
+    const result = await get(operation, path, query);
+    return result.kind === 'ok' ? { kind: 'ok', value: searchPage(result.value, fallback) } : result;
+  };
+
+  // One release year of the most-voted titles of one type.
+  const popularPage = (mediaType: TmdbMediaType, year: number, minVotes: number, pageNumber: number) => searchRead(
+    `the ${mediaType} popular titles`, `/discover/${mediaType}`,
+    { sort_by: 'vote_count.desc', 'vote_count.gte': minVotes, page: pageNumber, [mediaType === 'movie' ? 'primary_release_year' : 'first_air_date_year']: year },
+    mediaType,
+  );
+
+  const dailyPage = (list: 'trending' | 'upcoming', pageNumber: number) => (list === 'trending'
+    ? searchRead('the trending list', '/trending/all/day', { page: pageNumber }, null)
+    : searchRead('the upcoming list', '/movie/upcoming', { page: pageNumber }, 'movie'));
+
+  const searchMulti = (query: string) => searchRead('the title search', '/search/multi', { query }, null);
+
   const check = async (): Promise<ConnectionStatus> => {
     const result = await get('the connection check', '/authentication');
     if (result.kind === 'not_configured' || result.kind === 'rejected') return { kind: result.kind };
@@ -340,5 +399,8 @@ export const createTmdb = (database: DatabaseSync, options: ServiceOptions & { n
     return { kind: 'ok', version: '3' };
   };
 
-  return { check, discover, trending, genres, keyword, regions, providers, details, summary, watchProviders, tvAiring, collection };
+  return {
+    check, configured, discover, trending, genres, keyword, regions, providers, details, summary, watchProviders, tvAiring, collection,
+    popularPage, dailyPage, searchMulti,
+  };
 };

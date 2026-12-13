@@ -37,11 +37,11 @@ Results won't jump around: local rows (library and popular titles) come first an
 
 ### 2. Local copy of popular titles (not owned)
 
-- About 190,000 titles (decided 4 Dec 2026: the larger size), roughly 150,000 films and 45,000 shows, matching the IMDb count at 100+ votes. The most-voted on TMDB, fetched with the install's own TMDB key. Each row: title in the user's language, original title, year, type, popularity, vote count, TMDB id.
-- Refreshed weekly: about 10,000 TMDB list pages at 20 titles each, roughly 4 to 5 minutes at TMDB's rate limit (estimate). TMDB's trending and upcoming pages are added daily, so unreleased titles appear.
+- About 190,000 titles (decided 4 Dec 2026: the larger size), roughly 150,000 films and 45,000 shows, matching the IMDb count at 100+ votes. The most-voted on TMDB, fetched with the install's own TMDB key. Each row: English title (the app sends TMDB no language, and has no language setting), original title, year, type, popularity, vote count, TMDB id.
+- Refreshed weekly: about 10,000 TMDB list pages at 20 titles each, about 4 minutes at the 47 calls a second measured with 40 in parallel (see "TMDB's 500-page limit" under Check before building); the job sends 12 at once, so its own time is not measured yet. TMDB's trending and upcoming pages are added daily, so unreleased titles appear.
 - Stored in popularity order, so a search can stop at the first 500 matches: 0.02 to 0.08 ms for 1 to 4 letters at 190,000 titles (measured on an IMDb-built copy), and under 10 ms at the median for every kind of search at 200,000 with the typo fallback in the same order (measured on generated titles). The cap costs nothing for owned titles, which live in the library index. It only drops low-popularity not-owned titles, which remote search can still bring.
-- About 40 to 45 MB in the database file.
-- Adding a show from the copy needs its TVDB id: `lookupTitle` asks Sonarr with a `tmdb:` search at add time (about 0.5 s, on the click, not while typing).
+- About 82 MB in the database file (see "Size of the copy" under Check before building).
+- Adding a show from the copy needs its TVDB id: a show from the copy or from TMDB search opens at `/title/tmdb-tv/<id>`, and the server gets its TVDB id from TMDB on the click, as Discover cards already do.
 - TMDB's terms allow caching for up to 6 months and require its logo and a "not endorsed" notice. IMDb's free files are the fallback source; they allow only personal use, need a credit line, and each install would download its own copy.
 
 ### 3. Remote search (rare and unreleased titles)
@@ -105,7 +105,8 @@ On step 6: with a 25 to 45 ms round trip from home, the first results already la
 ## Check before building
 
 - **nginx holding streamed lines.** Add the header either way; confirm with one signed-in request.
-- **TMDB search speed and how it ranks 1 to 4 letter searches.** Needs a TMDB key; not measured yet.
-- **TMDB's 500-page limit** per listing (from forum posts) and the real call count for the copy.
-- **Whether the server sees a cancelled request** (`@hono/node-server` request signal), which the 250 ms server-side wait relies on. If not, the client sends the remote request itself after the pause.
+- **TMDB search speed and ranking.** `/search/multi` takes about 106 ms from the server and ranks 1 to 4 letter searches poorly.
+- **TMDB's 500-page limit.** TMDB refuses page 501 ("Pages start at 1 and max at 500") and caps `total_results` at 20,001 per listing. Split by year, no year exceeds 10,000 titles (largest about 5,500). Films with 6+ votes are 153,830 and shows with 3+ votes 43,838 (13 Dec 2026). About 10,000 pages at about 47 calls a second with 40 in parallel and no 429s, about 4 minutes.
+- **Whether the server sees a cancelled request.** `c.req.raw.signal` is set on a client abort with `@hono/node-server` 2.1.4 (verified by test), so the 250 ms server-side wait works.
+- **Size of the copy.** One copy, rebuilt in place after the whole fetch succeeds. Measured on 197,668 generated titles: about 82 MB storing the cleaned name and its digit form, 144 MB with the no-article and no-spaces forms, which is why those are built in memory when ranking. The write takes about 15 s of work, during which the copy is partial.
 - **Timings on a real Google TV.**

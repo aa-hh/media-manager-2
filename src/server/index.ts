@@ -25,6 +25,7 @@ import { createLibrary } from './library.js';
 import { createOwned } from './owned.js';
 import { createPlayback } from './playback.js';
 import { createProblems } from './problems.js';
+import { createPopularTitles } from './popularTitles.js';
 import { createProtection, vetoInBackground } from './protection.js';
 import { createRelinkFix } from './relink.js';
 import { createReleases } from './releases.js';
@@ -182,6 +183,9 @@ if (database !== undefined) {
   });
   const trackerAccounts = createTrackerAccounts(database);
   const tmdb = createTmdb(database);
+  // A key saved later is picked up by the next run.
+  const popular = createPopularTitles({ database, tmdb });
+  runner.register('popular-titles', 10 * 60_000, popular.refresh);
   const trakt = createTrakt(database);
   const mdblist = createMdblist(database);
   const health = createHealth({ database, arr, rtorrent, mediaServer, tmdb, mdblist, jobs: runner, trackerAccounts, events });
@@ -190,7 +194,7 @@ if (database !== undefined) {
   runner.register('grab-download-ids', 30_000, () => grabs.resolvePending());
   const secondVersionDelete = createSecondVersionDelete({ database, removeTorrent: torrentFiles.removeTorrent, scan: versionImport.scan });
   const titleStore = createTitleStore(database);
-  const search = createSearch(database, arr, titleStore);
+  const search = createSearch(database, arr, titleStore, { tmdb, popular });
   runner.register('search-log', 5 * 60_000, () => settleSearchLog(openedDatabase, Date.now()));
   const blocklist = createBlocklist({ database, arr, isManualDownload: protection.isProtected });
   const titleDelete = createTitleDelete({

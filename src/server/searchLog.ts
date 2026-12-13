@@ -83,13 +83,16 @@ export const settleSearchLog = (database: DatabaseSync, at: number): void => {
   try {
     const visits = database.prepare(`SELECT id, clicked_seq, clicked_key, clicked_at FROM search_visits
       WHERE clicked_at IS NOT NULL AND settled_at IS NULL`).all();
-    const titleRow = database.prepare('SELECT added_at, last_watched_at FROM search_titles WHERE key = ?');
+    const titleRow = database.prepare('SELECT key, added_at, last_watched_at FROM search_titles WHERE key = ?');
+    // A show picked from TMDB has no TVDB key yet; once added, the library holds it under its TVDB key with its TMDB id.
+    const showRow = database.prepare("SELECT key, added_at, last_watched_at FROM search_titles WHERE type = 'tv' AND tmdb_id = ? ORDER BY key");
     const textRow = database.prepare('SELECT text FROM search_texts WHERE visit_id = ? AND seq = ?');
     const settle = database.prepare('UPDATE search_visits SET outcome = ?, outcome_at = ?, settled_at = ? WHERE id = ?');
     for (const visit of visits) {
       const clickedAt = Number(visit.clicked_at);
-      const key = String(visit.clicked_key);
-      const title = titleRow.get(key);
+      const clickedKey = String(visit.clicked_key);
+      const title = clickedKey.startsWith('tmdb-tv:') ? showRow.get(Number(clickedKey.slice('tmdb-tv:'.length))) : titleRow.get(clickedKey);
+      const key = title === undefined ? clickedKey : String(title.key);
       const addedAt = title?.added_at;
       const watchedAt = title?.last_watched_at;
       let outcome: 'added' | 'watched' | null = null;

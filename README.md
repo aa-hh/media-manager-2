@@ -24,8 +24,10 @@ trackers. It adds to those services and doesn't replace any of them.
 
 ## What it does
 
-- Search movies and TV in one box. Titles you own come first, then Sonarr and
-  Radarr lookups, and a new title goes to the right one.
+- Search movies and TV in one box. Titles you own come first, then popular
+  titles and TMDB search. Sonarr and Radarr are asked when you open or add a
+  title (and for searches without a TMDB key), and a new title goes to the
+  right one.
 - Pick the exact release yourself, or let it search. For a title you own,
   replace the file or keep a second version: another release of the same
   title, kept next to the one Sonarr or Radarr tracks.
@@ -394,7 +396,9 @@ stored in an `images` folder beside the database. No Sonarr or Radarr key
 reaches the browser. Sonarr and Radarr lookups of titles outside the library,
 and which titles each search term returned, are saved in SQLite and reused for
 ten minutes; a failed lookup is never saved. Adding a title clears that
-service's saved lookups.
+service's saved lookups. With a TMDB key the server also keeps a copy of about
+190,000 popular TMDB titles for search, rebuilt weekly, with trending and
+upcoming titles added daily, in the `popular-titles` job.
 
 ### Deleting a movie or show
 

@@ -247,5 +247,6 @@ export function useLocation({ includePlay = false } = {}): Location {
 
 export const routeFor = (result: SearchResult) => {
   if (result.inLibrary && result.libraryId !== null) return `/${result.type === 'tv' ? 'series' : 'movie'}/${result.libraryId}`;
-  return result.type === 'tv' ? `/title/tvdb/${result.tvdbId}` : `/title/tmdb/${result.tmdbId}`;
+  if (result.type === 'tv') return result.tvdbId === null ? `/title/tmdb-tv/${result.tmdbId}` : `/title/tvdb/${result.tvdbId}`;
+  return `/title/tmdb/${result.tmdbId}`;
 };
