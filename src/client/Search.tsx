@@ -69,19 +69,33 @@ const pendingServices = ({ services }: SearchResponse) => [
 
 export const readSearchQuery = () => new URLSearchParams(window.location.search).get('q') ?? '';
 
+// 16 random bytes in base64url without padding: 22 characters, the shape the server checks.
+const newVisitId = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
 export function useSearch(onUnauthenticated: () => void) {
   const [state, setState] = useState<SearchState>({ kind: 'idle' });
   const controllerRef = useRef<AbortController | undefined>(undefined);
   const stateRef = useRef(state);
   stateRef.current = state;
+  // One visit lasts from the first letter typed until the box is cleared; each request in it takes the next seq.
+  const visitRef = useRef<{ id: string; next: number } | undefined>(undefined);
+  // The request whose answer is on screen, so an opened result is logged against what the owner saw.
+  const onScreenRef = useRef<{ visit: string; seq: number } | undefined>(undefined);
 
   const run = useCallback(async (query: string) => {
     controllerRef.current?.abort();
     const trimmed = query.trim();
     if (trimmed === '') {
+      visitRef.current = undefined;
       setState({ kind: 'idle' });
       return;
     }
+    // The server refuses a seq above 9999, so a visit that reaches it carries on as a new one.
+    if (visitRef.current === undefined || visitRef.current.next > 9999) visitRef.current = { id: newVisitId(), next: 0 };
+    const visit = visitRef.current.id;
+    const seq = visitRef.current.next;
+    visitRef.current.next += 1;
     const controller = new AbortController();
     controllerRef.current = controller;
     const current = stateRef.current;
@@ -91,7 +105,7 @@ export function useSearch(onUnauthenticated: () => void) {
       previous: current.kind === 'done' ? current.response : current.kind === 'searching' ? current.previous : undefined,
     });
     try {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
+      const response = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}&visit=${visit}&seq=${seq}&client=web`, {
         credentials: 'same-origin',
         headers: { Accept: 'application/json' },
         signal: controller.signal,
@@ -112,6 +126,7 @@ export function useSearch(onUnauthenticated: () => void) {
           last = JSON.parse(line) as SearchResponse;
           if (!Array.isArray(last.results)) throw new Error();
           setState({ kind: 'done', query: trimmed, response: last });
+          onScreenRef.current = { visit, seq };
         }
       }
       if (last === undefined || pendingServices(last).length > 0) throw new Error();
@@ -121,8 +136,23 @@ export function useSearch(onUnauthenticated: () => void) {
     }
   }, [onUnauthenticated]);
 
+  // Logs which result was opened; the owner's navigation never waits on it. Only a 401 reply matters.
+  const reportOpen = useCallback((key: string, position: number) => {
+    const onScreen = onScreenRef.current;
+    if (onScreen === undefined) return;
+    fetch('/api/search/click', {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'media-manager-2' },
+      body: JSON.stringify({ visit: onScreen.visit, seq: onScreen.seq, key, position }),
+    }).then((response) => {
+      if (response.status === 401) onUnauthenticated();
+    }).catch(() => undefined);
+  }, [onUnauthenticated]);
+
   useEffect(() => () => controllerRef.current?.abort(), []);
-  return { state, run };
+  return { state, run, reportOpen };
 }
 
 export function useSearchOnChange(query: string, run: (query: string) => void) {
@@ -262,7 +292,8 @@ function ResultGroup({ label, results, onOpen, onKeyDown }: {
 
 export function SearchResults({ state, onOpen, onRetry }: {
   state: SearchState;
-  onOpen: (result: SearchResult) => void;
+  // position: the row's 0-based place among the rows drawn, top to bottom.
+  onOpen: (result: SearchResult, position: number) => void;
   onRetry: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
@@ -275,6 +306,9 @@ export function SearchResults({ state, onOpen, onRetry }: {
     movie: results.filter((result) => result.type === 'movie').length,
   }), [results]);
   const visible = useMemo(() => (filter === 'all' ? results : results.filter((result) => result.type === filter)), [results, filter]);
+  const libraryRows = useMemo(() => visible.filter((result) => result.inLibrary), [visible]);
+  const otherRows = useMemo(() => visible.filter((result) => !result.inLibrary), [visible]);
+  const open = (result: SearchResult) => onOpen(result, [...libraryRows, ...otherRows].indexOf(result));
   const waiting = state.kind === 'done' ? pendingServices(state.response) : [];
   const loading = state.kind === 'searching' || waiting.length > 0;
   useRowMotion(listRef, visible);
@@ -282,7 +316,7 @@ export function SearchResults({ state, onOpen, onRetry }: {
   const rowKeys = (result: SearchResult) => (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      onOpen(result);
+      open(result);
       return;
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -348,8 +382,8 @@ export function SearchResults({ state, onOpen, onRetry }: {
               ref={listRef}
               className={cn('relative transition-opacity duration-(--duration-base) ease-out', state.kind === 'searching' && 'opacity-60')}
             >
-              <ResultGroup label="In your library" results={visible.filter((result) => result.inLibrary)} onOpen={onOpen} onKeyDown={rowKeys} />
-              <ResultGroup label="From Sonarr and Radarr" results={visible.filter((result) => !result.inLibrary)} onOpen={onOpen} onKeyDown={rowKeys} />
+              <ResultGroup label="In your library" results={libraryRows} onOpen={open} onKeyDown={rowKeys} />
+              <ResultGroup label="From Sonarr and Radarr" results={otherRows} onOpen={open} onKeyDown={rowKeys} />
             </div>
             <div className="flex items-center gap-5 px-4 pt-4 text-label font-normal text-subtle-foreground">
               <span className="flex items-center gap-1">

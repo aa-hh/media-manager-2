@@ -457,7 +457,7 @@ const makeApp = async (input = {}) => {
   const ownerPlexId = Object.hasOwn(input, 'ownerPlexId') ? input.ownerPlexId : '42';
   const publicOrigin = Object.hasOwn(input, 'publicOrigin') ? input.publicOrigin : 'https://media.example';
   const listeningHost = input.listeningHost ?? '127.0.0.1';
-  const { fetch, fixtureOptions, events, onOpenStreams, timers, webhooks, api, library, discover, titleDelete, images, setup, playback } = input;
+  const { fetch, fixtureOptions, events, onOpenStreams, timers, webhooks, api, library, discover, titleDelete, images, setup, playback, search } = input;
   const { createApp } = await import(appModuleUrl);
   const { applicationMigrations, migrateDatabase } = await import(databaseModuleUrl);
   const database = input.database ?? new DatabaseSync(':memory:');
@@ -483,6 +483,7 @@ const makeApp = async (input = {}) => {
     images,
     setup,
     playback,
+    search,
   });
   return { app, clock, fixture, database };
 };
@@ -10075,6 +10076,9 @@ test('search ranking orders by words matched, then owned, then score', async () 
       ranked.forEach((entry, index) => assert.ok(Math.abs(entry.score - scores[index]) < 0.01, `${text}: ${entry.candidate.key} scored ${entry.score}`));
     }
   }
+  // Leaving SEARCH_WEIGHTS.pastPicks times the candidate's pastPicks out of the score turns this red.
+  const [picked, plain] = rankSearch('arrival', [title('tmdb:1', ['arrival'], { pastPicks: 1 }), title('tmdb:2', ['arrival'])], now);
+  assert.ok(Math.abs(picked.score - plain.score - 0.20) < 1e-9, `${picked.score} against ${plain.score}`);
 });
 
 // Routing an identifier to the wrong service, letting one failed service hide the other's results, sorting library matches after new ones, passing a service-local or full-size image URL to the browser, holding the faster service's results until the slower one answers, taking a library title's file count from its lookup record (Sonarr's says zero) or a stored answer, or caching a failed lookup or serving one past ten minutes breaks search.
@@ -10339,6 +10343,314 @@ test('search answers from the library index first, then adds Sonarr and Radarr r
   // Ranking the services' rows by a name that cleans to nothing, instead of keeping their merged order, turns this red.
   const punctuation = await search.search(parseSearchQuery('$'));
   assert.deepEqual(keys(punctuation).sort(), ['tmdb:329865', 'tmdb:438631', 'tvdb:2', 'tvdb:371980']);
+});
+
+test('search logs what was typed, shown and opened, and ranks a title picked before higher', async (t) => {
+  const { openDatabase } = await import(databaseModuleUrl);
+  const { parseMovie, parseSeries } = await import(arrModuleUrl);
+  const { createSearch, createSearchRoutes, parseSearchQuery } = await import(searchModuleUrl);
+  const { rebuildSearchIndexIfNeeded } = await import(new URL('../dist/server/searchIndex.js', import.meta.url).href);
+  const { pastPickValues, settleSearchLog } = await import(new URL('../dist/server/searchLog.js', import.meta.url).href);
+  const { createTitleStore } = await import(titleStoreModuleUrl);
+  const HOUR = 60 * 60 * 1000;
+  const DAY = 24 * HOUR;
+  const START = 1_800_000_000_000;
+  const CLICKED = START + HOUR;
+  const DUNE = 'tmdb:438631';
+  const DUNKIRK = 'tmdb:374720';
+  const visitId = (letter) => letter.repeat(22);
+  const query = (text) => parseSearchQuery(text);
+  const setup = async () => {
+    const root = await mkdtemp(join(tmpdir(), 'media-manager-2-search-log-'));
+    const database = openDatabase(join(root, 'media-manager.sqlite'));
+    t.after(async () => {
+      database.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const libraryCopy = database.prepare('INSERT INTO titles (service, id, title, year, detail, fingerprint, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    for (const [service, record] of [
+      ['radarr', parseMovie({ id: 3, title: 'Dune', year: 2021, tmdbId: 438631, imdbId: 'tt1160419', hasFile: true })],
+      ['radarr', parseMovie({ id: 4, title: 'Dunkirk', year: 2017, tmdbId: 374720, imdbId: 'tt5013056', hasFile: false })],
+      ['radarr', parseMovie({ id: 5, title: 'Arrival', year: 2016, tmdbId: 329865, imdbId: 'tt2543164', hasFile: true })],
+      ['sonarr', parseSeries({ id: 7, title: 'Severance', year: 2022, tvdbId: 371980, imdbId: 'tt11280740', statistics: { episodeFileCount: 9 } })],
+    ]) libraryCopy.run(service, record.id, record.title, record.year, JSON.stringify(record), 'x', 1);
+    rebuildSearchIndexIfNeeded(database);
+    const { fake, ...services } = connectArr(database);
+    fake.sonarr.state.lookup = [{ title: 'Dune', year: 2000, tvdbId: 2 }, { title: 'Severance', tvdbId: 371980 }];
+    fake.radarr.state.lookup = [{ title: 'Dune', tmdbId: 438631 }];
+    const clock = { value: START };
+    const search = createSearch(database, services, createTitleStore(database, { now: () => clock.value }));
+    const waits = [];
+    const routes = createSearchRoutes(search, () => new Promise((resolve) => waits.push(resolve)));
+    const rows = (sql, ...values) => database.prepare(sql).all(...values).map((row) => ({ ...row }));
+    // The first line is written and logged once the route asks to wait before Sonarr and Radarr.
+    const held = async () => {
+      for (let turn = 0; turn < 100 && waits.length === 0; turn += 1) await drain();
+      assert.equal(waits.length, 1);
+      return waits.pop();
+    };
+    const complete = async (path) => {
+      const response = await routes.request(path);
+      (await held())();
+      return (await response.text()).trim().split('\n').map((line) => JSON.parse(line));
+    };
+    // A text typed at START in its own visit, then a click on Dunkirk at CLICKED.
+    const typedAndClicked = (visit, text, key = DUNKIRK) => {
+      clock.value = START;
+      search.recordShown({ visit, seq: 0, client: 'web' }, query(text), search.local(query(text)), 1);
+      clock.value = CLICKED;
+      assert.equal(search.recordClick({ visit, seq: 0, key, position: 1 }), true);
+    };
+    return { database, search, routes, clock, fake, rows, held, complete, typedAndClicked };
+  };
+  const FIELDS = ['key', 'level', 'newness', 'owned', 'pastPicks', 'penalty', 'popularity', 'score', 'share', 'similarity'];
+
+  // Logging without the three parameters, logging an id search, keeping more than ten shown rows, not replacing them with the last line, or writing before refusing bad parameters turns this red.
+  await t.test('a typed name is logged with the rows shown for it', async () => {
+    const { database, fake, routes, rows, held, complete } = await setup();
+    fake.sonarr.state.lookup.push(...Array.from({ length: 10 }, (_, index) => ({ title: `Dune ${index + 1}`, tvdbId: 100 + index })));
+    const visit = visitId('A');
+    const response = await routes.request(`/?q=dune&visit=${visit}&seq=0&client=web`);
+    const resume = await held();
+    assert.deepEqual(rows('SELECT id, client, started_at, clicked_at, settled_at FROM search_visits'), [
+      { id: visit, client: 'web', started_at: START, clicked_at: null, settled_at: null },
+    ]);
+    assert.deepEqual(rows('SELECT visit_id, seq, text, sent_at, typeof(local_ms) AS local_ms FROM search_texts'), [
+      { visit_id: visit, seq: 0, text: 'dune', sent_at: START, local_ms: 'real' },
+    ]);
+    const shown = () => JSON.parse(database.prepare('SELECT shown FROM search_texts').get().shown);
+    assert.deepEqual(shown().map(({ key }) => key), [DUNE, DUNKIRK]);
+    for (const row of shown()) assert.deepEqual(Object.keys(row).sort(), FIELDS);
+    resume();
+    const last = (await response.text()).trim().split('\n').map((line) => JSON.parse(line)).at(-1);
+    assert.ok(last.results.length > 10);
+    assert.deepEqual(shown().map(({ key }) => key), last.results.slice(0, 10).map(({ key }) => key));
+    for (const row of shown()) assert.deepEqual(Object.keys(row).sort(), FIELDS);
+
+    const counts = () => [rows('SELECT id FROM search_visits').length, rows('SELECT seq FROM search_texts').length];
+    await complete('/?q=dunkirk');
+    await complete(`/?q=tvdb:371980&visit=${visitId('B')}&seq=0&client=web`);
+    assert.deepEqual(counts(), [1, 1]);
+    for (const parameters of [
+      `visit=${visit}&seq=1`,
+      `seq=1&client=web`,
+      `visit=${visit}`,
+      `visit=${visit}&visit=${visit}&seq=1&client=web`,
+      `visit=${visit}&seq=1&seq=2&client=web`,
+      `visit=short&seq=1&client=web`,
+      `visit=${visit}!&seq=1&client=web`,
+      `visit=${visit}&seq=10000&client=web`,
+      `visit=${visit}&seq=-1&client=web`,
+      `visit=${visit}&seq=1.5&client=web`,
+      `visit=${visit}&seq=&client=web`,
+      `visit=${visit}&seq=1&client=ios`,
+    ]) {
+      const refused = await routes.request(`/?q=dune&${parameters}`);
+      assert.equal(refused.status, 400, parameters);
+      assert.deepEqual(await refused.json(), { error: 'invalid_query' }, parameters);
+    }
+    assert.deepEqual(counts(), [1, 1]);
+  });
+
+  // Accepting a body with a missing, extra or malformed field, recording a click on a text never logged, or reopening a settled visit turns this red.
+  await t.test('a click is recorded only for a logged text in an unsettled visit', async () => {
+    const { database, search, routes, clock, rows } = await setup();
+    const visit = visitId('A');
+    search.recordShown({ visit, seq: 0, client: 'web' }, query('dunk'), search.local(query('dunk')), 1);
+    clock.value = CLICKED;
+    const click = (body) => routes.request('/click', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    const valid = { visit, seq: 0, key: DUNKIRK, position: 1 };
+    const accepted = await click(valid);
+    assert.equal(accepted.status, 204);
+    assert.equal(await accepted.text(), '');
+    const clicked = () => rows('SELECT clicked_seq, clicked_key, clicked_position, clicked_at FROM search_visits');
+    assert.deepEqual(clicked(), [{ clicked_seq: 0, clicked_key: DUNKIRK, clicked_position: 1, clicked_at: CLICKED }]);
+
+    const { position: _, ...withoutPosition } = valid;
+    for (const body of [
+      { ...valid, extra: 1 },
+      withoutPosition,
+      { ...valid, visit: 'short' },
+      { ...valid, key: 'imdb:tt5013056' },
+      { ...valid, key: 'tmdb:12345678901' },
+      { ...valid, seq: -1 },
+      { ...valid, seq: 0.5 },
+      { ...valid, seq: 10000 },
+      { ...valid, seq: '0' },
+      { ...valid, position: -1 },
+      { ...valid, position: 1.5 },
+      { ...valid, position: 200 },
+      [valid],
+      'not json',
+    ]) {
+      const refused = await click(body);
+      assert.equal(refused.status, 400, JSON.stringify(body));
+      assert.deepEqual(await refused.json(), { error: 'invalid_request' });
+    }
+    for (const body of [{ ...valid, visit: visitId('B') }, { ...valid, seq: 1 }]) {
+      const missing = await click(body);
+      assert.equal(missing.status, 404, JSON.stringify(body));
+      assert.deepEqual(await missing.json(), { error: 'not_found' });
+    }
+    database.prepare('UPDATE search_visits SET settled_at = ? WHERE id = ?').run(CLICKED, visit);
+    assert.equal((await click({ ...valid, position: 0 })).status, 404);
+    assert.deepEqual(clicked(), [{ clicked_seq: 0, clicked_key: DUNKIRK, clicked_position: 1, clicked_at: CLICKED }]);
+  });
+
+  // Moving either end of the 24-hour window, preferring watched over added, crediting before the window has passed, or crediting a full pick without an outcome turns this red.
+  await t.test('a click settles on its outcome within 24 hours, else as half a pick', async () => {
+    for (const { name, added, watched, after, outcome, picks } of [
+      { name: 'added inside the window', added: 2 * HOUR, watched: 3 * HOUR, after: 3 * HOUR, outcome: 'added', picks: 1 },
+      { name: 'added at the end of the window', added: DAY, after: DAY, outcome: 'added', picks: 1 },
+      { name: 'added before the click', added: -1, watched: 3 * HOUR, after: 3 * HOUR, outcome: 'watched', picks: 1 },
+      { name: 'neither, before 24 hours', after: DAY - 1 },
+      { name: 'neither, at 24 hours', after: DAY, outcome: null, picks: 0.5 },
+      { name: 'added 1 ms past the window', added: DAY + 1, after: DAY + 1, outcome: null, picks: 0.5 },
+    ]) {
+      const { database, rows, typedAndClicked } = await setup();
+      const visit = visitId('A');
+      typedAndClicked(visit, 'dunk');
+      if (added !== undefined) database.prepare('UPDATE search_titles SET added_at = ? WHERE key = ?').run(CLICKED + added, DUNKIRK);
+      if (watched !== undefined) database.prepare('UPDATE search_titles SET last_watched_at = ? WHERE key = ?').run(CLICKED + watched, DUNKIRK);
+      settleSearchLog(database, CLICKED + after);
+      const settled = picks !== undefined;
+      const outcomeAt = outcome === 'added' ? CLICKED + added : outcome === 'watched' ? CLICKED + watched : null;
+      assert.deepEqual(rows('SELECT outcome, outcome_at, settled_at FROM search_visits'), [
+        { outcome: outcome ?? null, outcome_at: outcomeAt, settled_at: settled ? CLICKED + after : null },
+      ], name);
+      assert.deepEqual(rows('SELECT picks FROM search_prefix_picks WHERE prefix = ? AND title_key = ?', 'dunk', DUNKIRK), settled ? [{ picks }] : [], name);
+    }
+  });
+
+  // Crediting a leading part that ends in a space, or crediting another text typed in the visit, turns this red.
+  await t.test('a pick credits every leading part of the clicked text and nothing else typed', async () => {
+    const { database, search, clock, rows } = await setup();
+    const visit = visitId('A');
+    search.recordShown({ visit, seq: 0, client: 'web' }, query('severance'), search.local(query('severance')), 1);
+    search.recordShown({ visit, seq: 1, client: 'web' }, query('Dune  Pa'), search.local(query('Dune  Pa')), 1);
+    clock.value = CLICKED;
+    assert.equal(search.recordClick({ visit, seq: 1, key: DUNE, position: 0 }), true);
+    settleSearchLog(database, CLICKED + DAY);
+    const parts = ['d', 'du', 'dun', 'dune', 'dune p', 'dune pa'];
+    assert.deepEqual(rows('SELECT prefix, picks FROM search_prefixes ORDER BY prefix'), parts.map((prefix) => ({ prefix, picks: 0.5 })));
+    assert.deepEqual(rows('SELECT prefix, title_key, picks FROM search_prefix_picks ORDER BY prefix'),
+      parts.map((prefix) => ({ prefix, title_key: DUNE, picks: 0.5 })));
+  });
+
+  // Keeping a log row older than 90 days, dropping one exactly 90 days old, or keeping a count that has faded below 0.01 turns this red.
+  await t.test('settling drops log rows older than 90 days and counts faded below 0.01', async () => {
+    const { database, search, clock, rows } = await setup();
+    const at = START + 2_000 * DAY;
+    for (const [visit, sentAt] of [[visitId('A'), at - 90 * DAY - 1], [visitId('B'), at - 90 * DAY]]) {
+      clock.value = sentAt;
+      search.recordShown({ visit, seq: 0, client: 'web' }, query('dune'), search.local(query('dune')), 1);
+    }
+    // Seven half-lives leave 1/128 of a pick, six leave 1/64.
+    for (const [prefix, lastAt] of [['gone', at - 7 * 90 * DAY], ['kept', at - 6 * 90 * DAY]]) {
+      database.prepare('INSERT INTO search_prefixes (prefix, picks, last_at) VALUES (?, 1, ?)').run(prefix, lastAt);
+      database.prepare('INSERT INTO search_prefix_picks (prefix, title_key, picks, last_at) VALUES (?, ?, 1, ?)').run(prefix, DUNE, lastAt);
+    }
+    settleSearchLog(database, at);
+    assert.deepEqual(rows('SELECT id FROM search_visits'), [{ id: visitId('B') }]);
+    assert.deepEqual(rows('SELECT visit_id FROM search_texts'), [{ visit_id: visitId('B') }]);
+    assert.deepEqual(rows('SELECT prefix FROM search_prefixes'), [{ prefix: 'kept' }]);
+    assert.deepEqual(rows('SELECT prefix FROM search_prefix_picks'), [{ prefix: 'kept' }]);
+  });
+
+  // Using the plain share instead of its 95% lower bound, ignoring the title's share of the text's picks, not fading a count by age when it is read or when a new pick is added to it, or leaving past picks out of the library's ranking turns this red.
+  await t.test('past picks raise a title for the text it was picked after', async () => {
+    const { database, search, clock, rows, typedAndClicked } = await setup();
+    const setPicks = (total, perTitle) => {
+      database.exec('DELETE FROM search_prefixes; DELETE FROM search_prefix_picks;');
+      database.prepare('INSERT INTO search_prefixes (prefix, picks, last_at) VALUES (?, ?, ?)').run('du', total, START);
+      for (const [key, picks] of perTitle) {
+        database.prepare('INSERT INTO search_prefix_picks (prefix, title_key, picks, last_at) VALUES (?, ?, ?, ?)').run('du', key, picks, START);
+      }
+    };
+    const value = (at = START) => pastPickValues(database, 'du', at).get(DUNKIRK);
+    for (const [picks, expected] of [[1, 0.21], [5, 0.57], [20, 0.84]]) {
+      setPicks(picks, [[DUNKIRK, picks]]);
+      assert.equal(Math.round(value() * 100) / 100, expected, `${picks} picks`);
+    }
+    const alone = value();
+    assert.ok(value(START + 90 * DAY) < alone);
+    // Four of five picks count for less than the 0.57 that five of five gave above.
+    setPicks(5, [[DUNKIRK, 4], [DUNE, 1]]);
+    assert.equal(Math.round(value() * 100) / 100, 0.38);
+    assert.equal(pastPickValues(database, 'dun', START).size, 0);
+
+    // A half pick settled 90 days after another for the same text and title finds the first faded to half.
+    const halfPick = (visit, at) => {
+      clock.value = at;
+      search.recordShown({ visit, seq: 0, client: 'web' }, query('dunk'), search.local(query('dunk')), 1);
+      assert.equal(search.recordClick({ visit, seq: 0, key: DUNKIRK, position: 1 }), true);
+      settleSearchLog(database, at + DAY);
+    };
+    halfPick(visitId('F'), START);
+    halfPick(visitId('G'), START + 90 * DAY);
+    assert.deepEqual(rows('SELECT picks, last_at FROM search_prefix_picks WHERE prefix = ? AND title_key = ?', 'dunk', DUNKIRK),
+      [{ picks: 0.5 * 0.5 + 0.5, last_at: START + 91 * DAY }]);
+
+    database.exec('DELETE FROM search_prefixes; DELETE FROM search_prefix_picks;');
+    const keys = () => search.local(query('du')).results.map(({ key }) => key);
+    assert.deepEqual(keys(), [DUNE, DUNKIRK]);
+    for (const letter of 'ABCDE') typedAndClicked(visitId(letter), 'du');
+    database.prepare('UPDATE search_titles SET added_at = ? WHERE key = ?').run(CLICKED + 1, DUNKIRK);
+    settleSearchLog(database, CLICKED + 1);
+    assert.equal(database.prepare('SELECT picks FROM search_prefix_picks WHERE prefix = ? AND title_key = ?').get('du', DUNKIRK).picks, 5);
+    clock.value = CLICKED + 1;
+    assert.deepEqual(keys(), [DUNKIRK, DUNE]);
+  });
+
+  // Mounting the click route outside the signed-in guard turns the 401 red, exempting it from the browser-only POST check turns the 403 red, and not passing search to createApp or not logging the app's search request turns the 204 red.
+  await t.test('a click needs a session and the browser headers', async () => {
+    const { database, search, rows } = await setup();
+    const { app } = await makeApp({ database, search });
+    const visit = visitId('A');
+    const body = JSON.stringify({ visit, seq: 0, key: DUNKIRK, position: 1 });
+    const send = (headers) => app.request('/api/search/click', { method: 'POST', headers, body });
+    assert.equal((await send(jsonHeaders())).status, 401);
+    const { session } = await signIn(app);
+    assert.equal((await send({ 'Content-Type': 'application/json', Cookie: session })).status, 403);
+    // Only the first line is needed; aborting ends the request when the app's real wait before Sonarr and Radarr is over.
+    const stop = new AbortController();
+    const searched = await app.request(`/api/search?q=dunk&visit=${visit}&seq=0&client=web`, {
+      headers: { Accept: 'application/json', Cookie: session }, signal: stop.signal,
+    });
+    assert.equal(searched.status, 200);
+    await searched.body.getReader().read();
+    for (let turn = 0; turn < 100 && rows('SELECT seq FROM search_texts').length === 0; turn += 1) await drain();
+    stop.abort();
+    assert.equal((await send({ ...jsonHeaders(), Cookie: session })).status, 204);
+    assert.deepEqual(rows('SELECT clicked_seq, clicked_key, clicked_position, clicked_at FROM search_visits'), [
+      { clicked_seq: 0, clicked_key: DUNKIRK, clicked_position: 1, clicked_at: START },
+    ]);
+  });
+
+  // Recording the last line's rows after the browser has dropped the request turns this red.
+  await t.test('a request dropped before Sonarr and Radarr answer keeps the first line\'s rows', async () => {
+    const { database, fake, routes, held } = await setup();
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    fake.radarr.routes.push(async (method, url) => {
+      if (url.pathname.endsWith('/lookup')) await gate;
+      return undefined;
+    });
+    const stop = new AbortController();
+    const response = await routes.request(`/?q=dune&visit=${visitId('A')}&seq=0&client=web`, { signal: stop.signal });
+    const shownKeys = () => JSON.parse(database.prepare('SELECT shown FROM search_texts').get().shown).map(({ key }) => key);
+    (await held())();
+    const first = shownKeys();
+    for (let turn = 0; turn < 100 && !fake.radarr.requests.some(({ path }) => path.endsWith('/lookup')); turn += 1) await drain();
+    assert.ok(fake.radarr.requests.some(({ path }) => path.endsWith('/lookup')));
+    stop.abort();
+    release();
+    const last = JSON.parse((await response.text()).trim().split('\n').at(-1));
+    assert.notDeepEqual(last.results.slice(0, 10).map(({ key }) => key), first);
+    assert.deepEqual(shownKeys(), first);
+  });
 });
 
 // Sending the owner's choices under the wrong fields, dropping the lookup record, keeping a `none` show monitored when new seasons are off, losing the per-season flags, forgetting the last profile and folder after a successful add, remembering a refused one, or dropping the existing item's id from a duplicate refusal turns this red.
