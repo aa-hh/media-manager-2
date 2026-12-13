@@ -58,7 +58,8 @@ class LibraryPlaybackTest {
         assertNull((library.movie(3) as ApiResult.Ok).value.watch)
     }
 
-    // A show's page plays from `watch.episodes`, keyed by Sonarr episode id; a wrong key or shape turns this red.
+    // A show's page plays from `watch.episodes`, keyed by Sonarr episode id; a wrong key or shape turns this red, and so
+    // does renaming a field of `Version` or dropping `versions` from `Playable`, which the version picker reads.
     @Test
     fun aShowsPageKnowsWhatToPlay() = runTest {
         reply("""{"id":7,"title":"Slow Horses","backdropUrl":"/api/images/b.jpg","rating":8.1,"genres":["Drama"],
@@ -68,12 +69,19 @@ class LibraryPlaybackTest {
             "monitored":true,"hasFile":true,"overview":null,"runtime":50,"imageUrl":null,"file":{"id":9,"size":1234,"quality":"WEBDL-1080p"}}],
             "watch":{"kind":"ok","machineIdentifier":"abc","ratingKey":"55","leafCount":6,"viewedLeafCount":0,
             "nextEpisode":{"seasonNumber":1,"episodeNumber":1},"episodes":{"101":{"ratingKey":"56","mediaIndex":0,"partId":77,
-            "versions":[],"viewOffsetMs":null,"durationMs":3000000,"viewCount":0,"lastViewedAt":null}}}}""")
+            "versions":[{"mediaIndex":0,"partId":77,"file":"/tv/a.mkv","label":"4K · 62.3 GB"},
+            {"mediaIndex":1,"partId":78,"file":"/tv/b.mkv","label":"1080p"}],"viewOffsetMs":null,"durationMs":3000000,"viewCount":0,"lastViewedAt":null}}}}""")
         val show = (library.series(7) as ApiResult.Ok).value
         assertEquals("/api/library/series/7", server.takeRequest().path)
         assertEquals("56", show.watch!!.episodes["101"]!!.ratingKey)
         assertEquals(EpisodeRef(1, 1), show.watch.nextEpisode)
         assertEquals(FileSummary(1234, "WEBDL-1080p"), show.episodes.single().file)
+        assertEquals(
+            listOf(Version(0, 77, "/tv/a.mkv", "4K · 62.3 GB"), Version(1, 78, "/tv/b.mkv", "1080p")),
+            show.watch.episodes["101"]!!.versions,
+        )
+        // Removing the `= ""` default from `Version.label` makes a reply from a server without labels fail to decode.
+        assertEquals("", client.json.decodeFromString(Version.serializer(), """{"mediaIndex":0,"partId":77,"file":"/tv/a.mkv"}""").label)
     }
 
     // Adding a show from Discover reads its TVDB id from the preview’s links, whose `id` is null outside the library;

@@ -87,6 +87,7 @@ data class Playable(
     val durationMs: Long? = null,
     val viewCount: Int = 0,
     val lastViewedAt: Long? = null,
+    val versions: List<Version> = emptyList(),
 )
 
 /** A show's Plex marks: `kind` `ok`, `unavailable` or `off`; the whole value is null when Plex has no match. `episodes` is keyed by Sonarr episode id. */
@@ -113,7 +114,10 @@ data class MovieWatch(
     val durationMs: Long? = null,
     val viewCount: Int = 0,
     val lastViewedAt: Long? = null,
+    val versions: List<Version> = emptyList(),
 )
+
+@Serializable data class Version(val mediaIndex: Int, val partId: Long, val file: String, val label: String = "")
 
 @Serializable
 data class FileSummary(val size: Long = 0, val quality: String? = null)

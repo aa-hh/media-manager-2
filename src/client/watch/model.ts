@@ -98,6 +98,12 @@ export const movieWatched = (watch: MovieWatch): boolean => {
   return itemMarks(playable).watchMark === 'played';
 };
 
+/** The version Play starts: the one picked on this screen while it is still this item's and still listed, else Plex's default. */
+export const pickedVersion = (playable: Playable, picked: { ratingKey: string; mediaIndex: number } | null): number =>
+  picked !== null && picked.ratingKey === playable.ratingKey && playable.versions.some((version) => version.mediaIndex === picked.mediaIndex)
+    ? picked.mediaIndex
+    : playable.mediaIndex;
+
 /** An unwatched episode shows a show picture in place of its still: the list rotated by episode id, else the season's hero. */
 export const unwatchedPicture = (episode: Pick<EpisodeDetail, 'id'>, fanArtUrls: string[] | undefined, seasonHeroUrl: string | null | undefined): string | null =>
   fanArtUrls !== undefined && fanArtUrls.length > 0 ? fanArtUrls[episode.id % fanArtUrls.length] : seasonHeroUrl ?? null;
