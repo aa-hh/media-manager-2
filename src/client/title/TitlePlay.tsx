@@ -11,7 +11,7 @@ import type { LibraryTitle, MovieWatch, Playable, SeriesWatch } from '../library
 import { playInDesktop } from '../library/play';
 import { clockText, type PlayMode, type StartFrom } from '../library/watch';
 import { pickedVersion } from '../watch/model';
-import { titleWatch, type HeaderPlay } from './playLine';
+import { titleWatch, versionChoices, type HeaderPlay } from './playLine';
 import type { Subject } from './TitleHeader';
 
 export type OnPlay = (from: StartFrom, signal: AbortSignal, mediaIndex?: number) => Promise<unknown>;
@@ -113,19 +113,14 @@ function ResumeMenu({ resumeAtMs, start, playable }: {
 }
 
 /**
- * The ••• menu's "Play … version" entries: one per version other than Plex's default, in the desktop app only and only when
- * there are two or more. Each resumes when there is a saved position, else starts.
+ * The ••• menu's "Play … version" entries (versionChoices), started the way the Play buttons are: one at a time, and Esc
+ * or leaving the page cancels one still opening.
  */
-export const versionPlays = (mode: PlayMode, playable: Playable, resumeAtMs: number | null, onPlay: OnPlay) => (
-  mode !== 'desktop' || playable.versions.length < 2 ? [] : playable.versions
-    .filter((version) => version.mediaIndex !== playable.mediaIndex)
-    .map((version) => ({
-      label: version.label,
-      onPlay: () => {
-        onPlay(resumeAtMs !== null ? 'resume' : 'start', new AbortController().signal, version.mediaIndex).catch(() => undefined);
-      },
-    }))
-);
+export const useVersionPlays = (mode: PlayMode, playable: Playable | undefined, resumeAtMs: number | null, onPlay: OnPlay) => {
+  const { start } = useStart(onPlay);
+  return playable === undefined ? [] : versionChoices(mode, playable, resumeAtMs)
+    .map((choice) => ({ label: choice.label, onPlay: () => start(choice.from, choice.mediaIndex) }));
+};
 
 /** The header's Play line: Play in Plex in a plain browser; in the desktop app Play, or Resume opening the resume menu. */
 export function TitlePlayLine({ mode, play, name, plexUrl, onPlay, playable }: {

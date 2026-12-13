@@ -266,7 +266,7 @@ export function TitleHeader({ subject, owned, badges, play, facts, monitored, on
   add?: ReactNode;
   /** The Add to library button for a title not yet in the library; drawn in the primary action slot. */
   addAction?: ReactNode;
-  /** "Play … version" entries at the top of the ••• menu (versionPlays). */
+  /** "Play … version" entries at the top of the ••• menu (useVersionPlays). */
   playVersions?: { label: string; onPlay: () => void }[];
   onUnauthenticated: () => void;
 }) {

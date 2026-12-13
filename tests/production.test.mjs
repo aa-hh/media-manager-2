@@ -14382,7 +14382,7 @@ test('title page Play follows Plex watch status', async (t) => {
   const source = async (path) => stripTypeScriptTypes(await readFile(new URL(path, import.meta.url), 'utf8'));
   const asUrl = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
   const watchUrl = asUrl(await source('../src/client/library/watch.ts'));
-  const { titlePlayMode, nextEpisode, rowSecondLine, seriesPlayLine, moviePlayLine, defaultQuality } = await import(
+  const { titlePlayMode, nextEpisode, rowSecondLine, seriesPlayLine, moviePlayLine, defaultQuality, versionChoices } = await import(
     asUrl((await source('../src/client/title/playLine.ts')).replace("'../library/watch'", JSON.stringify(watchUrl))));
 
   const min = 60_000;
@@ -14400,6 +14400,19 @@ test('title page Play follows Plex watch status', async (t) => {
     assert.equal(titlePlayMode('plex', true, { kind: 'unavailable' }, true), 'none');
     assert.equal(titlePlayMode('plex', true, null, true), 'none');
     assert.equal(titlePlayMode('plex', true, watch, false), 'none');
+  });
+
+  // Listing the default version, offering versions in a plain browser or with one version, or starting from the beginning
+  // when there is a saved position turns this red.
+  await t.test('the ••• menu offers the versions Play does not start', () => {
+    const two = playable({ mediaIndex: 1, versions: [
+      { mediaIndex: 1, partId: 2, file: '/media/b.mkv', label: '4K · 62.3 GB' },
+      { mediaIndex: 0, partId: 1, file: '/media/a.mkv', label: '1080p · 17.9 GB' },
+    ] });
+    assert.deepEqual(versionChoices('desktop', two, null), [{ label: '1080p · 17.9 GB', mediaIndex: 0, from: 'start' }]);
+    assert.deepEqual(versionChoices('desktop', two, 21 * min), [{ label: '1080p · 17.9 GB', mediaIndex: 0, from: 'resume' }]);
+    assert.deepEqual(versionChoices('plex-web', two, null), []);
+    assert.deepEqual(versionChoices('desktop', playable(), null), []);
   });
 
   // Picking an episode Plex does not have, one without a Sonarr file, or a special before season 1 turns this red.

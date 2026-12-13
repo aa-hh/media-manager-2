@@ -20,7 +20,7 @@ import { defaultQuality, moviePlayLine, titlePlayMode } from './playLine';
 import { movieWord } from './rows';
 import { SecondVersionRows } from './SecondVersions';
 import { sendAction, TitleHeader, type TitleFact } from './TitleHeader';
-import { startOnPage, TitlePlayLine, versionPlays } from './TitlePlay';
+import { startOnPage, TitlePlayLine, useVersionPlays } from './TitlePlay';
 
 const PickRelease = lazyScreen(() => import('../PickRelease').then((module) => module.PickRelease));
 
@@ -50,6 +50,7 @@ export function MovieOverview({ detail: loaded, watch, downloads, progress, onUn
   const mode = titlePlayMode(mediaServer, inDesktopApp(), watch, detail.hasFile && playable !== undefined);
   const onPlay = startOnPage({ type: 'movie', detail }, watch, null, onUnauthenticated);
   const playLine = playable === undefined ? undefined : moviePlayLine(playable, detail.runtime, defaultQuality(detail, playable));
+  const playVersions = useVersionPlays(mode, playLine === undefined ? undefined : playable, playLine?.resumeAtMs ?? null, onPlay);
 
   // Optimistic: the bookmark flips at once and flips back with a reason if Radarr refuses.
   const toggleMonitored = async () => {
@@ -101,7 +102,7 @@ export function MovieOverview({ detail: loaded, watch, downloads, progress, onUn
             playable={playable}
           />
         )}
-        playVersions={mode === 'none' || playable === undefined || playLine === undefined ? undefined : versionPlays(mode, playable, playLine.resumeAtMs, onPlay)}
+        playVersions={playVersions}
         facts={facts}
         onPick={() => setPicking(!picking)}
         picking={picking}

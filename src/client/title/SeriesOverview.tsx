@@ -16,7 +16,7 @@ import { History } from './History';
 import { nextEpisode, playableEpisode, seriesPlayLine, titlePlayMode } from './playLine';
 import { episodeWord } from './rows';
 import { episodeCode as code, sendAction, TitleHeader, type TitleFact } from './TitleHeader';
-import { startOnPage, TitlePlayLine, versionPlays } from './TitlePlay';
+import { startOnPage, TitlePlayLine, useVersionPlays } from './TitlePlay';
 
 const MAX_EPISODE_IDS = 100;
 
@@ -178,9 +178,8 @@ export function SeriesOverview({ detail: loaded, watch, protectedIds, downloads,
       playable={nextPlayable}
     />
   );
-  const playVersions = mode === 'none' || onPlay === undefined || playLine === undefined || nextPlayable === undefined
-    ? undefined
-    : versionPlays(mode, nextPlayable, playLine.resumeAtMs, onPlay);
+  const playVersions = useVersionPlays(mode, onPlay === undefined || playLine === undefined ? undefined : nextPlayable, playLine?.resumeAtMs ?? null,
+    onPlay ?? (() => Promise.resolve()));
   const badges = (
     <>
       <Badge variant="strong">In library · {statistics.episodeFileCount} of {plural(statistics.episodeCount, 'episode')}</Badge>
