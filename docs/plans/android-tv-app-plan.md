@@ -581,6 +581,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
 - **Files:** the stubs for those frames.
 - **What:**
   - From S4a.
+  - Search page (built 4 Dec 2026): the text field at the top, focused on open; results as you type from `GET /api/search`, read line by line, in one row of Home's cards under two headings ("In your library", then "Not in your library · from Radarr and Sonarr"); the focused card is named on one line under the field, because no card has text under it. OK opens a library title's page, or the add dialog for any other title. `tv/ui/browse/Search.kt` holds the 250 ms wait, the cancelling of a search the typing has overtaken, and the grouping. `POST /api/search/click` is not sent: the server has no such route yet.
   - Title-page action buttons after Play.
   - Monitored toggles on rows via `POST /api/library/monitor`.
   - Live per-season and per-episode progress from T26.

@@ -1,5 +1,10 @@
 package io.github.aahh.mediamanager2.tv.api
 
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
@@ -64,20 +69,23 @@ class BrowseTest {
     }
 
     // Search answers line by line, first when one service has results, last when both have; reading only the first
-    // line, or calling a half answer complete, turns this red.
+    // line, or calling a half answer complete, turns this red. Refusing a key or a line the TV does not know also turns
+    // it red.
     @Test
     fun searchReadsEachStreamedAnswer() = runTest {
         val hit = """{"type":"movie","service":"radarr","key":"radarr:1","title":"Heat","year":1995,"network":null,"status":null,
             "rating":8.3,"overview":null,"posterUrl":null,"inLibrary":true,"libraryId":3,"files":1,"tvdbId":null,"tmdbId":949,"imdbId":"tt0113277"}"""
             .lines().joinToString("") { it.trim() } // one answer per line, as the server streams it
-        reply("""{"results":[$hit],"services":{"sonarr":{"kind":"pending"},"radarr":{"kind":"ok","count":1}}}""" + "\n" +
+        val newerHit = hit.dropLast(1) + ""","popularity":3}"""
+        reply("""{"results":[$newerHit],"services":{"sonarr":{"kind":"pending"},"radarr":{"kind":"pending"}},"visit":"x"}""" + "\n" +
+            """{"results":[$hit],"services":{"sonarr":{"kind":"pending"},"radarr":{"kind":"ok","count":1}}}""" + "\n" +
             """{"results":[$hit],"services":{"sonarr":{"kind":"ok","count":0},"radarr":{"kind":"ok","count":1}}}""" + "\n")
         val seen = mutableListOf<SearchAnswer>()
         val result = browse.search("  heat   1995 ") { seen += it }
         val url = server.takeRequest().requestUrl!!
         assertEquals("/api/search", url.encodedPath)
         assertEquals("heat 1995", url.queryParameter("q"))
-        assertEquals(listOf(false, true), seen.map { it.complete })
+        assertEquals(listOf(false, false, true), seen.map { it.complete })
         assertEquals(949, (result as ApiResult.Ok).value.results.single().tmdbId)
     }
 
@@ -87,6 +95,27 @@ class BrowseTest {
         reply("""{"results":[],"services":{"sonarr":{"kind":"pending"},"radarr":{"kind":"ok","count":0}}}""" + "\n")
         assertTrue(browse.search("heat") is ApiResult.Failed)
         expectRefused { kotlinx.coroutines.runBlocking { browse.search("x".repeat(201)) } }
+    }
+
+    // Dropping the Call.cancel() from BrowseApi.search lets a cancelled search read to the end, which turns this red.
+    @Test
+    fun aCancelledSearchStopsItsRequest() = runTest {
+        val line = """{"results":[],"services":{"sonarr":{"kind":"pending"},"radarr":{"kind":"pending"}}}""" + "\n"
+        server.enqueue(
+            MockResponse().setBody(line.repeat(30))
+                .throttleBody(line.toByteArray().size.toLong(), 100, TimeUnit.MILLISECONDS), // real-time-ok: the reply must still be arriving when the caller is cancelled
+        )
+        val first = CompletableDeferred<Unit>()
+        val seen = AtomicInteger()
+        val caller = launch {
+            browse.search("heat") {
+                seen.incrementAndGet()
+                first.complete(Unit)
+            }
+        }
+        first.await()
+        caller.cancelAndJoin()
+        assertTrue("answers read after the cancel: ${seen.get()}", seen.get() < 30)
     }
 
     // The add bodies are checked key by key on the server (src/server/add.ts); an extra or missing key is a 400 and a
