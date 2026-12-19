@@ -674,12 +674,12 @@ The owner added these during the TV design work. Scope and the owner's answers: 
 - **Verify:** build green; S6b.
 
 **T32 · Settings page** (AA-442)
-- **Files:** the Settings stubs; new `…/tv/settings/PlaybackPreferences.kt`.
-- **What:** From S4d.
-  - Playback, saved on the TV: subtitle size (the five sizes; a saved pick beats the caption setting), preferred audio language, preferred subtitle language (with Off), default quality (Original or the desktop's steps). Languages apply on the TV only and are never written to Plex (owner, 31 Oct).
-  - Log out: confirm (Log out / Cancel, Cancel focused), `POST /auth/logout`, forget the cookie, then Address as T13a.
-  - App details: version name, server address, Check for updates (T10 `checkNow()`, then T19's prompt or "You're up to date").
-  - Get logs: sends T30's buffer with `POST /api/device-logs` and shows the reference large. Blocked while in flight. The owner reads a log at `/api/device-logs/<reference>` in a signed-in browser; there is no web list (owner, 31 Oct).
+- **Files:** `…/tv/ui/screens/SettingsScreen.kt` and `AppDetailsScreen.kt`, `…/tv/ui/components/Settings.kt`, `…/tv/settings/PlaybackPreferences.kt` with tests.
+- **What:** Built from T03d B1 to B5.
+  - Playback, saved on the TV in `PlaybackPreferences`: subtitle size (the five sizes; a saved pick beats the caption setting), audio language (English until changed), subtitle language (Off until changed), default quality (Original or the desktop's steps). Languages apply on the TV only and are never written to Plex (owner, 31 Oct). The player reads them from T09a on.
+  - Log out: confirm (Cancel focused), `POST /auth/logout`, forget the cookie, then Address as T13a.
+  - App details: version, server address, this TV's name and sign-in date, and Check for updates (T10 `checkNow()`, then the update prompt or "Up to date · checked just now").
+  - Get logs: sends T30's buffer with `POST /api/device-logs` and shows the reference in a sentence. Blocked while in flight. The buffer holds the app's start and each failed request to our server. The owner reads a log at `/api/device-logs/<reference>` in a signed-in browser; there is no web list (owner, 31 Oct).
 - **Kind:** new-code · **Depends on:** T13b, T08, T10, T19, T30, S4d
 - **Model:** Sonnet 5.5. **Effort:** medium.
 - **Verify:** build green; S6b.
