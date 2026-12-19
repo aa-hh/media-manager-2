@@ -184,4 +184,32 @@ class DownloadsFeedTest {
         runCurrent()
         assertEquals("the old stream's open is not the new one's", 0, setup.source.pending.size)
     }
+
+    // Leaving the pending reopen running, or reconnecting over an open stream, turns this red.
+    @Test
+    fun reconnectOpensAClosedStreamAtOnceAndOnlyOnce() = runTest {
+        val setup = Setup(this)
+        setup.feed.acquire()
+        setup.stream.current.opened()
+        runCurrent()
+        setup.source.answer(0, snapshotNamed("first"))
+        runCurrent()
+        setup.feed.reconnect()
+        assertEquals("an open stream is left alone", 1, setup.stream.listeners.size)
+
+        setup.stream.current.closed()
+        runCurrent()
+        setup.source.answer(1, snapshotNamed("again"))
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        setup.feed.reconnect()
+        assertEquals(2, setup.stream.listeners.size)
+        // The new stream closes and its read never answers, so only the old wait could open another.
+        setup.stream.current.closed()
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals("the cancelled wait opens nothing", 2, setup.stream.listeners.size)
+    }
 }

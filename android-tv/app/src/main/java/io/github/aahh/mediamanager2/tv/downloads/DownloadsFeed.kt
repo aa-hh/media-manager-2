@@ -54,7 +54,8 @@ private data class WatchEvent(val ratingKey: String)
 /**
  * The downloads snapshot kept current by the live event stream: a port of the web's `useDownloads`. The stream has no
  * replay, so every (re)connect reads the snapshot again, and a read that saw an event while in flight runs again, since
- * the snapshot may predate the event. A closed stream reopens after 2 s, doubling up to 30 s; a 401 stops it.
+ * the snapshot may predate the event. A closed stream reopens after 2 s, doubling up to 30 s, or at once on [reconnect];
+ * a 401 stops it.
  *
  * The stream is open only while someone [acquire]s the feed (a title page, Up Next), and closes on the last [release].
  * Every call and all state changes run on [scope], which must be confined to one thread (the main dispatcher).
@@ -100,6 +101,13 @@ class DownloadsFeed(
 
     /** Reads the snapshot again, as after an action that changes a download. */
     suspend fun reload(): LoadResult = load()
+
+    /** For a Try again button: opens the stream now instead of after the wait, when it is closed while in use. */
+    fun reconnect() {
+        if (users == 0 || connection != null) return
+        reopenJob?.cancel()
+        connect()
+    }
 
     private fun connect() {
         val id = ++connectionId
