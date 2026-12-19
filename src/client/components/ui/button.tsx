@@ -18,7 +18,7 @@ type ButtonProps = ComponentProps<typeof ButtonPrimitive> & {
   iconOnly?: boolean;
   /** Key hint after the label, such as "/" or "Esc". */
   kbd?: ReactNode;
-  /** Swaps the icon for a spinner, keeps the width and the fill, and takes no clicks. */
+  /** Swaps the icon for a spinner, keeps the width and the fill, and ignores clicks; a click still lands on the button, so focus stays on it. */
   loading?: boolean;
 };
 
@@ -95,7 +95,7 @@ function Button({
         'before:absolute before:inset-0 before:-z-10 before:rounded-[inherit]',
         'before:transition-[inset,border-radius,background-color,border-color] before:duration-(--duration-fast) before:ease-out active:before:duration-0 motion-reduce:before:transition-none',
         'not-data-disabled:hover:before:-inset-0.5 not-data-disabled:hover:focus-visible:outline-offset-4',
-        'data-disabled:cursor-not-allowed data-disabled:before:bg-muted data-disabled:text-faint-foreground aria-busy:pointer-events-none',
+        'data-disabled:cursor-not-allowed data-disabled:before:bg-muted data-disabled:text-faint-foreground aria-busy:cursor-progress',
         sizes[size],
         icons[size],
         variants[variant],
