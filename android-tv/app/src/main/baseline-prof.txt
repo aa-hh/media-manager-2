@@ -1,0 +1,12 @@
+# The code Android compiles ahead of time for a release build (a baseline profile).
+# Libraries add their own rules at build time. These add this app's code and the library code those rules leave out.
+# A method line covers every method under its package. The L line lists this app's classes so they load early.
+HSPLio/github/aahh/mediamanager2/tv/**->**(**)**
+Lio/github/aahh/mediamanager2/tv/**;
+HSPLandroidx/**->**(**)**
+HSPLkotlin/**->**(**)**
+HSPLkotlinx/**->**(**)**
+HSPLcoil3/**->**(**)**
+HSPLokhttp3/**->**(**)**
+HSPLokio/**->**(**)**
+HSPLcom/google/**->**(**)**

@@ -72,13 +72,16 @@ jobs:
         run: |
           subject=$(printf '%s\n' "$COMMIT_MESSAGE" | head -n 1)
           # The asset's name comes from the file name (the part after # is only a
-          # label), and the app's updater looks for media-manager-2-tv.apk.
+          # label), and the app's updater looks for media-manager-2-tv.apk, and
+          # also for media-manager-2-tv.dm, the profile Android compiles from at install.
           cp android-tv/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/media-manager-2-tv.apk"
+          cp android-tv/app/build/outputs/apk/release/baselineProfiles/0/app-release.dm "$RUNNER_TEMP/media-manager-2-tv.dm"
           gh release create "android-tv-v$GITHUB_RUN_NUMBER" \
             "$RUNNER_TEMP/media-manager-2-tv.apk#media-manager-2-tv.apk" \
+            "$RUNNER_TEMP/media-manager-2-tv.dm#media-manager-2-tv.dm" \
             --target "$GITHUB_SHA" \
             --title "TV app 1.0.$GITHUB_RUN_NUMBER" \
             --notes "$subject"
       - name: Delete the decoded keystore
         if: always()
-        run: rm -f "$RUNNER_TEMP/release.p12" "$RUNNER_TEMP/media-manager-2-tv.apk"
+        run: rm -f "$RUNNER_TEMP/release.p12" "$RUNNER_TEMP/media-manager-2-tv.apk" "$RUNNER_TEMP/media-manager-2-tv.dm"

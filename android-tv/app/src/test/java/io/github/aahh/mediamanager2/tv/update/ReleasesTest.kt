@@ -41,6 +41,22 @@ class ReleasesTest {
         assertNull(newestUpdate(listOf(release("android-tv-v4")), installedVersionCode = 5))
         assertNull(newestUpdate(emptyList(), installedVersionCode = 5))
     }
+
+    // Not reading the media-manager-2-tv.dm asset into profileUrl, or inventing one when it is missing, turns this red.
+    @Test
+    fun theProfileComesFromTheSameReleaseWhenItHasOne() {
+        val both = GitHubRelease(
+            "android-tv-v8",
+            assets = listOf(
+                GitHubAsset(UPDATE_ASSET_NAME, "https://github.example/v8/media-manager-2-tv.apk"),
+                GitHubAsset(UPDATE_PROFILE_ASSET_NAME, "https://github.example/v8/media-manager-2-tv.dm"),
+            ),
+        )
+        assertEquals("https://github.example/v8/media-manager-2-tv.dm", newestUpdate(listOf(both), installedVersionCode = 5)?.profileUrl)
+        val update = newestUpdate(listOf(release("android-tv-v8")), installedVersionCode = 5)
+        assertEquals(8, update?.versionCode)
+        assertNull(update?.profileUrl)
+    }
 }
 
 class UpdateCheckerTest {

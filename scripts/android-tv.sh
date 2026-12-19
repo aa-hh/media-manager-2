@@ -2,14 +2,17 @@
 # The one way the Android TV app builds and tests. Hooks, CI, agents and humans
 # call this, never android-tv/gradlew directly (the guard hook denies that).
 #
-# Usage: sh scripts/android-tv.sh build|test|ffmpeg|release|install
+# Usage: sh scripts/android-tv.sh build|test|ffmpeg|release|release-unsigned|install|install-release
 #   build    the debug APK (gets the FFmpeg decoder first when out/ has none for the current key)
 #   test     the JVM unit tests (likewise)
 #   ffmpeg   Media3's FFmpeg audio decoder AAR, into android-tv/ffmpeg/out/
 #   install  the debug APK onto the box named by $ANDROID_TV_DEVICE (adb serial or IP:port)
-#   release  the signed release APK; needs ANDROID_TV_KEYSTORE_PATH (a PKCS12 .p12)
+#   release  the signed release APK and its profile (.dm); needs ANDROID_TV_KEYSTORE_PATH (a PKCS12 .p12)
 #            and ANDROID_TV_KEYSTORE_PASSWORD; versionCode from ANDROID_TV_VERSION_CODE (default 1)
-# build, test, ffmpeg and release run one at a time per machine; a run that finds another running exits 75.
+#   release-unsigned  the shrunk release APK without signing, for inspection only
+#   install-release   the release APK with its .dm onto the box named by $ANDROID_TV_DEVICE
+# build, test, ffmpeg, release and release-unsigned run one at a time per machine; a run that finds another running
+# exits 75.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -30,7 +33,7 @@ if [ -z "${GRADLE_USER_HOME:-}" ] && [ -d /Volumes/Space/Android ]; then
 fi
 
 usage() {
-    echo "usage: sh scripts/android-tv.sh build|test|release|ffmpeg|install" >&2
+    echo "usage: sh scripts/android-tv.sh build|test|release|release-unsigned|ffmpeg|install|install-release" >&2
     exit 2
 }
 
@@ -149,7 +152,27 @@ case "$1" in
         take_lock
         need_ffmpeg
         gradle assembleRelease -PversionCode="${ANDROID_TV_VERSION_CODE:-1}"
+        if [ ! -f android-tv/app/build/outputs/apk/release/baselineProfiles/0/app-release.dm ]; then
+            echo "android-tv: the release build made no android-tv/app/build/outputs/apk/release/baselineProfiles/0/app-release.dm" >&2
+            exit 1
+        fi
         echo android-tv/app/build/outputs/apk/release/app-release.apk
+        ;;
+    release-unsigned)
+        # Only for inspecting the shrunk build; nothing publishes its output.
+        take_lock
+        need_ffmpeg
+        gradle assembleRelease -PversionCode="${ANDROID_TV_VERSION_CODE:-1}"
+        ;;
+    install-release)
+        if [ -z "${ANDROID_TV_DEVICE:-}" ]; then
+            echo "android-tv: set ANDROID_TV_DEVICE to the box's adb serial or IP:port" >&2
+            exit 2
+        fi
+        # The .dm is the Android 12 and later profile; installing it with the APK is what makes Android compile at install.
+        "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_TV_DEVICE" install-multiple -r \
+            android-tv/app/build/outputs/apk/release/app-release.apk \
+            android-tv/app/build/outputs/apk/release/baselineProfiles/0/app-release.dm
         ;;
     *) usage ;;
 esac
