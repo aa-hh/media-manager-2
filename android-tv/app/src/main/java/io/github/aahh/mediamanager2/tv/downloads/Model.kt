@@ -332,6 +332,32 @@ fun subjectProgress(snapshot: Snapshot, rows: List<Row>): Map<String, SubjectPro
     return result
 }
 
+/** A show's episodes downloading right now, and their mean percent. */
+data class ShowDownloading(val episodes: Int, val percent: Int)
+
+/** What the Films and TV pages mark as downloading: films by Radarr id (percent null until rTorrent has it), shows by Sonarr id. */
+data class TitleDownloads(val films: Map<Int, Int?> = emptyMap(), val shows: Map<Int, ShowDownloading> = emptyMap())
+
+// `shows` ports downloadingByShow from src/client/library/progress.ts: an episode counts once per show, and only once it
+// has a percent. The web shows only the count; the mean percent is the TV's own figure, so it is not part of the port.
+fun titleDownloads(snapshot: Snapshot): TitleDownloads {
+    val progress = subjectProgress(snapshot, buildRows(snapshot))
+    val films = LinkedHashMap<Int, Int?>()
+    for ((key, value) in progress) {
+        if (key.startsWith("movie:")) films[key.removePrefix("movie:").toInt()] = value.percent
+    }
+    val episodes = LinkedHashMap<Int, LinkedHashMap<Int, Int>>()
+    fun add(seriesId: Int?, episodeId: Int?) {
+        if (seriesId == null || episodeId == null) return
+        val percent = progress["episode:$episodeId"]?.percent ?: return
+        episodes.getOrPut(seriesId) { LinkedHashMap() }[episodeId] = percent
+    }
+    for (item in snapshot.queue) add(item.seriesId, item.episodeId)
+    for (grab in snapshot.grabs) grab.episodeIds.forEach { add(grab.seriesId, it) }
+    val shows = episodes.mapValues { (_, percents) -> ShowDownloading(percents.size, percents.values.sum() / percents.size) }
+    return TitleDownloads(films, shows)
+}
+
 // The web has no such figure, so this is not part of the port: the side menu's ring and its stalled mark.
 data class MenuDownloads(val fraction: Float?, val stalled: Boolean)
 
