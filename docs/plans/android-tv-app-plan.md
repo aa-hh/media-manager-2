@@ -564,7 +564,7 @@ ALTER TABLE sessions ADD COLUMN device_name TEXT; ALTER TABLE sessions ADD COLUM
 - **Files:** the stubs for those frames.
 - **What:** From S4a and S4d on T08.
   - Home: the focused card's backdrop at the top; rows Continue watching, Recently added TV, Recently added films (from `/api/library/titles` `watch`), Playlists (from `GET /api/library/playlists`, pictures from the T29 collage route), then the Trakt rows from `/api/discover/home`. An empty or failing row is hidden; all empty shows "Nothing here yet" with Go to Discover. Focus starts on the first Continue watching card.
-  - Discover: Trakt rows only.
+  - Discover: Trakt rows only. Rebuilt 4 Dec 2026 from T05 · Discover: Home's rows through `HomeRowsPage`, a full-screen picture, and a words block with the release status, type and length, and IMDb, Rotten Tomatoes and Metacritic scores, read after focus rests 200 ms from `/api/library/preview/radarr/:tmdbId`, `/api/library/preview/sonarr/tmdb/:tmdbId`, `/api/library/tmdb/tv/:tmdbId/airing` and the logo route (no server change). OK on a title not in the library opens the add step in place of the rows; cards already in the library carry a check or a download ring.
   - Cards with the hold-OK action list and Play/Pause (T33); played marks; posters through Coil.
 - **Kind:** new-code · **Depends on:** T13b, T08, T23, T27 deployed, T29 (playlist pictures), S4d
 - **Model:** Sonnet 5.5. **Effort:** medium.

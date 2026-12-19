@@ -7,6 +7,11 @@ import io.github.aahh.mediamanager2.tv.api.MovieChoices
 import io.github.aahh.mediamanager2.tv.api.QualityProfile
 import io.github.aahh.mediamanager2.tv.api.SeriesChoices
 import io.github.aahh.mediamanager2.tv.api.ShowPreview
+import io.github.aahh.mediamanager2.tv.api.Airing
+import io.github.aahh.mediamanager2.tv.api.CollectionSize
+import io.github.aahh.mediamanager2.tv.api.FilmPreview
+import io.github.aahh.mediamanager2.tv.ui.browse.discoverDate
+import java.time.LocalDate
 
 // The add dialog's rules, copied from the web's add sentence (src/client/title/AddControls.tsx). The TV keeps the web's
 // defaults and lets the owner change only the quality profile.
@@ -52,6 +57,64 @@ fun addSentence(tv: Boolean, folder: String, profile: String): String =
     } else {
         "Monitor just the movie once it’s available. Save to $folder using profile $profile."
     }
+
+/**
+ * The monitor choices Discover's add step steps through, as value and words, in the web's order. A show has no
+ * "specific seasons" (it needs a season picker); a film offers "entire collection" only when [inCollection].
+ */
+fun monitorChoices(tv: Boolean, inCollection: Boolean): List<Pair<String, String>> =
+    if (tv) {
+        listOf("all" to "all episodes", "future" to "future episodes", "lastSeason" to "newest season", "none" to "no episodes")
+    } else {
+        listOfNotNull("movieOnly" to "just the movie", if (inCollection) "movieAndCollection" to "entire collection" else null, "none" to "nothing")
+    }
+
+private fun dayOf(iso: String?): LocalDate? =
+    iso?.takeIf { it.length >= 10 }?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+
+private fun airedEpisodes(count: Int) = if (count == 1) "1 aired episode" else "$count aired episodes"
+
+/**
+ * What the service does once the title is added with [monitor]: the words that follow its name in the add step
+ * ("searches once it is out at home, 14 Jan 2027."). Aired counts leave out the specials season.
+ */
+fun whatHappens(tv: Boolean, monitor: String, film: FilmPreview?, airing: Airing?, collection: CollectionSize?, today: LocalDate): String {
+    if (!tv) {
+        val home = listOfNotNull(dayOf(film?.releaseDates?.digital), dayOf(film?.releaseDates?.physical)).minOrNull()
+        return when (monitor) {
+            "movieOnly" -> when {
+                home != null && !home.isAfter(today) || film?.status == "released" -> "starts searching as soon as you add it."
+                home != null -> "searches once it is out at home, ${discoverDate(home.toString(), today)}."
+                else -> "searches once it is out at home."
+            }
+            "movieAndCollection" -> collection?.films?.let { "searches up to ${if (it == 1) "1 film" else "$it films"} once each is out at home." }
+                ?: "searches the collection’s films once each is out at home."
+            else -> "adds it without searching."
+        }
+    }
+    val counted = airing?.seasons?.filter { it.seasonNumber > 0 }
+    val aired = counted?.sumOf { it.aired }
+    val newest = counted?.maxByOrNull { it.seasonNumber }
+    val next = discoverDate(airing?.nextAirDate, today)
+    return when (monitor) {
+        "all" -> when (aired) {
+            null -> "searches the aired episodes now, then each new one as it airs."
+            0 -> if (next != null) "searches from $next; nothing has aired yet." else "searches once the first episode airs; nothing has aired yet."
+            else -> "searches the ${airedEpisodes(aired)} now, then each new one as it airs."
+        }
+        "future" -> when (aired) {
+            null -> "skips the aired episodes and searches each new one as it airs."
+            0 -> "searches each new episode as it airs."
+            else -> "skips the ${airedEpisodes(aired)} and searches each new one as it airs."
+        }
+        "lastSeason" -> when {
+            newest == null -> "searches the newest season’s aired episodes now, then the rest as they air."
+            newest.aired == 0 -> "searches season ${newest.seasonNumber} as its episodes air."
+            else -> "searches season ${newest.seasonNumber}’s ${airedEpisodes(newest.aired)} now, then the rest as they air."
+        }
+        else -> "adds it without searching."
+    }
+}
 
 /** The web's words for a Sonarr or Radarr failure code, or [fallback] for any other. */
 private fun failureMessage(serviceName: String, code: String?, fallback: String): String = when (code) {

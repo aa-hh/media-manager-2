@@ -8,7 +8,13 @@ import io.github.aahh.mediamanager2.tv.api.QualityProfile
 import io.github.aahh.mediamanager2.tv.api.RootFolder
 import io.github.aahh.mediamanager2.tv.api.ShowPreview
 import io.github.aahh.mediamanager2.tv.api.TitleLinks
+import io.github.aahh.mediamanager2.tv.api.Airing
+import io.github.aahh.mediamanager2.tv.api.AiringSeason
+import io.github.aahh.mediamanager2.tv.api.CollectionSize
+import io.github.aahh.mediamanager2.tv.api.FilmPreview
+import io.github.aahh.mediamanager2.tv.api.ReleaseDates
 import java.io.IOException
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -62,5 +68,55 @@ class AddModelTest {
         assertEquals("Couldn’t find this show on TheTVDB.", lookupProblem(ApiResult.Error(404, "not_found")))
         assertEquals("Sonarr isn’t connected. Add it in Settings.", lookupProblem(ApiResult.Error(503, "not_configured")))
         assertEquals("TMDB isn’t set up for the show preview.", lookupProblem(ApiResult.Error(503, "not_configured", "TMDB isn’t set up for the show preview.")))
+    }
+
+    // Offering "entire collection" for a film outside a collection, or offering "specific seasons", turns this red.
+    @Test
+    fun theTvOffersTheWebsMonitorWords() {
+        assertEquals(
+            listOf("all" to "all episodes", "future" to "future episodes", "lastSeason" to "newest season", "none" to "no episodes"),
+            monitorChoices(tv = true, inCollection = false),
+        )
+        assertEquals(
+            listOf("movieOnly" to "just the movie", "movieAndCollection" to "entire collection", "none" to "nothing"),
+            monitorChoices(tv = false, inCollection = true),
+        )
+        assertEquals(listOf("movieOnly" to "just the movie", "none" to "nothing"), monitorChoices(tv = false, inCollection = false))
+    }
+
+    // A monitor choice getting another choice's sentence, or a count losing its singular, turns this red.
+    @Test
+    fun whatHappensSaysWhatTheSearchCovers() {
+        val today = LocalDate.of(2026, 12, 4)
+        fun film(monitor: String, film: FilmPreview?, collection: CollectionSize? = null) = whatHappens(false, monitor, film, null, collection, today)
+        fun show(monitor: String, airing: Airing?) = whatHappens(true, monitor, null, airing, null, today)
+        val seasons = Airing(listOf(AiringSeason(0, 4), AiringSeason(1, 8), AiringSeason(2, 4), AiringSeason(3, 6)), "2026-12-10")
+        val fresh = Airing(listOf(AiringSeason(1, 0)), "2027-03-06")
+        val single = Airing(listOf(AiringSeason(1, 1)))
+
+        assertEquals("adds it without searching.", film("none", FilmPreview(status = "released")))
+        assertEquals("starts searching as soon as you add it.", film("movieOnly", FilmPreview(releaseDates = ReleaseDates(digital = "2026-11-02"))))
+        assertEquals("starts searching as soon as you add it.", film("movieOnly", FilmPreview(status = "released")))
+        assertEquals("searches once it is out at home, 14 Jan 2027.", film("movieOnly", FilmPreview(releaseDates = ReleaseDates("2026-11-20", "2027-01-14"))))
+        assertEquals("searches once it is out at home.", film("movieOnly", FilmPreview(status = "inCinemas")))
+        assertEquals("searches once it is out at home.", film("movieOnly", null))
+        assertEquals("searches up to 3 films once each is out at home.", film("movieAndCollection", null, CollectionSize(3)))
+        assertEquals("searches up to 1 film once each is out at home.", film("movieAndCollection", null, CollectionSize(1)))
+        assertEquals("searches the collection’s films once each is out at home.", film("movieAndCollection", null))
+
+        assertEquals("adds it without searching.", show("none", seasons))
+        assertEquals("searches the aired episodes now, then each new one as it airs.", show("all", null))
+        assertEquals("searches from 6 Mar 2027; nothing has aired yet.", show("all", fresh))
+        assertEquals("searches once the first episode airs; nothing has aired yet.", show("all", Airing(listOf(AiringSeason(1, 0)))))
+        assertEquals("searches the 18 aired episodes now, then each new one as it airs.", show("all", seasons))
+        assertEquals("searches the 1 aired episode now, then each new one as it airs.", show("all", single))
+        assertEquals("skips the aired episodes and searches each new one as it airs.", show("future", null))
+        assertEquals("searches each new episode as it airs.", show("future", fresh))
+        assertEquals("skips the 18 aired episodes and searches each new one as it airs.", show("future", seasons))
+        assertEquals("skips the 1 aired episode and searches each new one as it airs.", show("future", single))
+        assertEquals("searches the newest season’s aired episodes now, then the rest as they air.", show("lastSeason", null))
+        assertEquals("searches season 1 as its episodes air.", show("lastSeason", fresh))
+        assertEquals("searches season 3’s 6 aired episodes now, then the rest as they air.", show("lastSeason", seasons))
+        assertEquals("searches season 1’s 1 aired episode now, then the rest as they air.", show("lastSeason", single))
     }
 }
